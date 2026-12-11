@@ -1,0 +1,19 @@
+[package]
+name = "chartoxus-native-test"
+version = "0.1.0"
+edition = "2024"
+publish = false
+autotests = false
+
+[dependencies]
+chartoxus = { path = "../.." }
+chartcore = { path = "../../../chartcore" }
+dioxus = { version = "0.8.0-alpha.4", default-features = false, features = ["hooks", "html", "mounted", "signals", "macro"] }
+blitz-dom = { git = "https://github.com/spanlane/blitz.git", tag = "spanlane-main-v0.3.13" }
+blitz-test-harness = { git = "https://github.com/spanlane/blitz.git", tag = "spanlane-main-v0.3.13" }
+dioxus-native-dom = { git = "https://github.com/spanlane/blitz.git", tag = "spanlane-main-v0.3.13" }
+usvg = "0.50.0"
+
+[[test]]
+name = "all"
+path = "tests/all.rs"

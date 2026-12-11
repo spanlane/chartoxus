@@ -1,0 +1,49 @@
+[workspace]
+members = [".", "crates/chartoxus-native-test"]
+default-members = ["."]
+resolver = "2"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 3
+debug = false
+
+[package]
+name = "chartoxus"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/spanlane/chartoxus"
+homepage = "https://github.com/spanlane/chartoxus"
+documentation = "https://docs.rs/chartoxus"
+authors = ["SpanLane Contributors"]
+description = "Headless, Tailwind-free SVG charting primitives for Dioxus (Web WASM and Blitz Native), powered by chartcore."
+readme = "README.md"
+keywords = ["dioxus", "chart", "visualization", "svg", "headless"]
+categories = ["gui", "visualization", "web-programming"]
+exclude = [
+    "AGENTS.md",
+    "examples/**",
+    ".github/**",
+    "release-plz.toml",
+    "crates/chartoxus-native-test/**",
+]
+autotests = false
+
+[features]
+default = []
+serde = ["chartcore/serde"]
+web = ["dioxus/web", "dioxus/launch"]
+
+[dependencies]
+chartcore = { path = "../chartcore", version = "0.1.0" }
+dioxus = { version = "0.8.0-alpha.4", default-features = false, features = ["hooks", "html", "mounted", "signals", "macro"] }
+
+[dev-dependencies]
+dioxus-ssr = "0.8.0-alpha.4"
+
+[[test]]
+name = "all"
+path = "tests/all.rs"

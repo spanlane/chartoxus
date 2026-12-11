@@ -1,0 +1,688 @@
+use blitz_dom::LocalName;
+use blitz_test_harness::{Harness, HarnessOptions};
+use chartcore::{BarOrientation, ChartConfig, ChartDataset, ChartDatum, CurveKind, RadarGridShape};
+use chartoxus::{
+    Area, AreaChart, Axis, AxisPlacement, BarChart, Bars, CenterLabel, Chart, Grid, LineChart, Pie,
+    PieChart, Points, RadarChart, RadarGrid, RadarSeries, RadialChart, Spline, Svg,
+};
+use dioxus::prelude::*;
+use dioxus_native_dom::DioxusDocument;
+
+fn mount_and_settle(app: fn() -> Element) -> Harness<DioxusDocument> {
+    let opts = HarnessOptions {
+        width: 1024,
+        height: 768,
+        ..Default::default()
+    };
+    let mut harness = Harness::from_vdom(VirtualDom::new(app), opts);
+    for _ in 0..8 {
+        harness.pump();
+    }
+    harness
+}
+
+fn collect_gradient_stop_rgbs(group: &usvg::Group, out: &mut Vec<(u8, u8, u8)>) {
+    for node in group.children() {
+        match node {
+            usvg::Node::Group(g) => collect_gradient_stop_rgbs(g, out),
+            usvg::Node::Path(p) => {
+                if let Some(fill) = p.fill()
+                    && let usvg::Paint::LinearGradient(lg) = fill.paint()
+                {
+                    for stop in lg.stops() {
+                        let c = stop.color();
+                        out.push((c.red, c.green, c.blue));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn collect_solid_paint_rgbs(group: &usvg::Group, out: &mut Vec<(u8, u8, u8)>) {
+    for node in group.children() {
+        match node {
+            usvg::Node::Group(g) => collect_solid_paint_rgbs(g, out),
+            usvg::Node::Path(p) => {
+                if let Some(fill) = p.fill()
+                    && let usvg::Paint::Color(c) = fill.paint()
+                {
+                    out.push((c.red, c.green, c.blue));
+                }
+                if let Some(stroke) = p.stroke()
+                    && let usvg::Paint::Color(c) = stroke.paint()
+                {
+                    out.push((c.red, c.green, c.blue));
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn count_paths(group: &usvg::Group) -> usize {
+    let mut count = 0;
+    for node in group.children() {
+        match node {
+            usvg::Node::Group(g) => count += count_paths(g),
+            usvg::Node::Path(_) => count += 1,
+            _ => {}
+        }
+    }
+    count
+}
+
+// ---------------------------------------------------------------------------
+// Defect #3 proof: onmounted get_client_rect().await updates SVG viewBox
+// ---------------------------------------------------------------------------
+
+#[component]
+fn Defect3MountSizingApp() -> Element {
+    let ds = ChartDataset::from_datums(vec![
+        ChartDatum::new("Jan").with_value("desktop", 120.0),
+        ChartDatum::new("Feb").with_value("desktop", 240.0),
+    ]);
+    let cfg = ChartConfig::new().with_series("desktop", "Desktop", "#3b82f6");
+
+    let css = r#"[data-chart="defect-3"] { --color-desktop: #3b82f6; }"#;
+
+    rsx! {
+        style { {css} }
+        div {
+            style: "width: 420px; height: 240px;",
+            Chart {
+                dataset: Some(ds),
+                config: Some(cfg),
+                id: Some("defect-3".to_owned()),
+                initial_dimension: (320.0, 200.0),
+                Svg {
+                    Bars {}
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn defect_3_onmounted_client_rect_updates_svg_viewbox() {
+    let harness = mount_and_settle(Defect3MountSizingApp);
+    let doc = harness.base();
+    let svg_id = doc
+        .query_selector(r#"[data-chart="defect-3"] svg"#)
+        .expect("valid selector")
+        .expect("expected <svg> inside [data-chart=\"defect-3\"]");
+    let elem = doc
+        .get_node(svg_id)
+        .expect("svg node")
+        .element_data()
+        .expect("svg element");
+
+    let view_box = elem
+        .attr(LocalName::from("viewBox"))
+        .or_else(|| elem.attr(LocalName::from("viewbox")));
+    assert_eq!(
+        view_box,
+        Some("0 0 420 240"),
+        "expected onmounted get_client_rect().await to update viewBox from 0 0 320 200 to 0 0 420 240"
+    );
+
+    let tree = elem
+        .svg_data()
+        .expect("expected Blitz usvg::Tree on <svg>");
+    assert!(
+        count_paths(tree.root()) >= 2,
+        "expected parsed bar paths in usvg::Tree"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Defect #10 proof: Area <linearGradient><stop stop-color="currentColor">
+// resolves light (#3b82f6) and .dark (#60a5fa) sRGB stops in usvg::Tree
+// ---------------------------------------------------------------------------
+
+const AREA_THEME_CSS: &str = r#"
+[data-chart="area-theme"] {
+    --color-desktop: #3b82f6;
+}
+.dark [data-chart="area-theme"] {
+    --color-desktop: #60a5fa;
+}
+"#;
+
+fn sample_area_dataset() -> ChartDataset {
+    ChartDataset::from_datums(vec![
+        ChartDatum::new("Jan").with_value("desktop", 186.0),
+        ChartDatum::new("Feb").with_value("desktop", 305.0),
+        ChartDatum::new("Mar").with_value("desktop", 237.0),
+    ])
+}
+
+#[component]
+fn AreaLightApp() -> Element {
+    let ds = sample_area_dataset();
+    let cfg = ChartConfig::new().with_series("desktop", "Desktop", "#3b82f6");
+
+    rsx! {
+        style { {AREA_THEME_CSS} }
+        div {
+            style: "width: 400px; height: 220px;",
+            Chart {
+                dataset: Some(ds),
+                config: Some(cfg),
+                id: Some("area-theme".to_owned()),
+                initial_dimension: (400.0, 220.0),
+                Svg {
+                    Area { gradient: true }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn AreaDarkApp() -> Element {
+    let ds = sample_area_dataset();
+    let cfg = ChartConfig::new().with_series("desktop", "Desktop", "#3b82f6");
+
+    rsx! {
+        style { {AREA_THEME_CSS} }
+        div {
+            class: "dark",
+            style: "width: 400px; height: 220px;",
+            Chart {
+                dataset: Some(ds),
+                config: Some(cfg),
+                id: Some("area-theme".to_owned()),
+                initial_dimension: (400.0, 220.0),
+                Svg {
+                    Area { gradient: true }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn defect_10_area_linear_gradient_resolves_light_and_dark_srgb_stops() {
+    // Light mode: --color-desktop: #3b82f6 -> RGB (59, 130, 246)
+    let light_harness = mount_and_settle(AreaLightApp);
+    {
+        let doc = light_harness.base();
+        let svg_id = doc
+            .query_selector(r#"[data-chart="area-theme"] svg"#)
+            .expect("valid selector")
+            .expect("expected light Area <svg>");
+        let tree = doc
+            .get_node(svg_id)
+            .expect("svg node")
+            .element_data()
+            .expect("svg element")
+            .svg_data()
+            .expect("expected Blitz usvg::Tree on light Area <svg>");
+
+        let mut stop_rgbs = Vec::new();
+        collect_gradient_stop_rgbs(tree.root(), &mut stop_rgbs);
+        assert!(
+            !stop_rgbs.is_empty(),
+            "expected LinearGradient stops in light Area usvg::Tree"
+        );
+        assert!(
+            stop_rgbs.iter().all(|&rgb| rgb == (59, 130, 246)),
+            "expected all light gradient stops to resolve to RGB (59, 130, 246), got {stop_rgbs:?}"
+        );
+    }
+
+    // Dark mode: .dark { --color-desktop: #60a5fa } -> RGB (96, 165, 250)
+    let dark_harness = mount_and_settle(AreaDarkApp);
+    {
+        let doc = dark_harness.base();
+        let svg_id = doc
+            .query_selector(r#"[data-chart="area-theme"] svg"#)
+            .expect("valid selector")
+            .expect("expected dark Area <svg>");
+        let tree = doc
+            .get_node(svg_id)
+            .expect("svg node")
+            .element_data()
+            .expect("svg element")
+            .svg_data()
+            .expect("expected Blitz usvg::Tree on dark Area <svg>");
+
+        let mut stop_rgbs = Vec::new();
+        collect_gradient_stop_rgbs(tree.root(), &mut stop_rgbs);
+        assert!(
+            !stop_rgbs.is_empty(),
+            "expected LinearGradient stops in dark Area usvg::Tree"
+        );
+        assert!(
+            stop_rgbs.iter().all(|&rgb| rgb == (96, 165, 250)),
+            "expected all dark gradient stops to resolve to RGB (96, 165, 250), got {stop_rgbs:?}"
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Multi-mark usvg parse proof: Bars, Pie, RadarGrid + RadarSeries
+// ---------------------------------------------------------------------------
+
+#[component]
+fn MultiMarkApp() -> Element {
+    let bar_ds = ChartDataset::from_datums(vec![
+        ChartDatum::new("Jan")
+            .with_value("desktop", 180.0)
+            .with_value("mobile", 90.0),
+        ChartDatum::new("Feb")
+            .with_value("desktop", 260.0)
+            .with_value("mobile", 150.0),
+    ]);
+    let bar_cfg = ChartConfig::new()
+        .with_series("desktop", "Desktop", "#3b82f6")
+        .with_series("mobile", "Mobile", "#10b981");
+
+    let pie_ds = ChartDataset::from_datums(vec![
+        ChartDatum::new("Chrome").with_value("visitors", 275.0),
+        ChartDatum::new("Safari").with_value("visitors", 200.0),
+        ChartDatum::new("Firefox").with_value("visitors", 187.0),
+    ]);
+    let pie_cfg = ChartConfig::new()
+        .with_series("chrome", "Chrome", "#3b82f6")
+        .with_series("safari", "Safari", "#10b981")
+        .with_series("firefox", "Firefox", "#f59e0b");
+
+    let radar_ds = ChartDataset::from_datums(vec![
+        ChartDatum::new("Speed").with_value("alpha", 90.0),
+        ChartDatum::new("Safety").with_value("alpha", 80.0),
+        ChartDatum::new("DX").with_value("alpha", 95.0),
+        ChartDatum::new("Size").with_value("alpha", 70.0),
+        ChartDatum::new("Docs").with_value("alpha", 85.0),
+    ]);
+    let radar_cfg = ChartConfig::new().with_series("alpha", "Alpha", "#f59e0b");
+
+    let css = r#"
+        [data-chart="mm-bars"] {
+            --color-desktop: #3b82f6;
+            --color-mobile: #10b981;
+        }
+        [data-chart="mm-pie"] {
+            --color-chrome: #3b82f6;
+            --color-safari: #10b981;
+            --color-firefox: #f59e0b;
+        }
+        [data-chart="mm-radar"] {
+            --color-alpha: #f59e0b;
+            --border: #9ca3af;
+        }
+    "#;
+
+    rsx! {
+        style { {css} }
+        div {
+            style: "display: flex; flex-direction: column; gap: 16px;",
+            div {
+                style: "width: 360px; height: 200px;",
+                Chart {
+                    dataset: Some(bar_ds),
+                    config: Some(bar_cfg),
+                    id: Some("mm-bars".to_owned()),
+                    initial_dimension: (360.0, 200.0),
+                    Svg {
+                        Bars {}
+                    }
+                }
+            }
+            div {
+                style: "width: 260px; height: 260px;",
+                Chart {
+                    dataset: Some(pie_ds),
+                    config: Some(pie_cfg),
+                    id: Some("mm-pie".to_owned()),
+                    initial_dimension: (260.0, 260.0),
+                    Svg {
+                        Pie {
+                            value_key: Some("visitors".to_owned()),
+                            inner_radius: 40.0,
+                        }
+                    }
+                }
+            }
+            div {
+                style: "width: 280px; height: 280px;",
+                Chart {
+                    dataset: Some(radar_ds),
+                    config: Some(radar_cfg),
+                    id: Some("mm-radar".to_owned()),
+                    initial_dimension: (280.0, 280.0),
+                    Svg {
+                        RadarGrid {
+                            levels: 4,
+                            shape: RadarGridShape::Polygon,
+                        }
+                        RadarSeries {
+                            show_dots: true,
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn multi_mark_usvg_parse_bars_pie_radar_resolve_non_black_rgb() {
+    let harness = mount_and_settle(MultiMarkApp);
+    let doc = harness.base();
+
+    let expected_charts: &[(&str, (u8, u8, u8))] = &[
+        ("mm-bars", (59, 130, 246)),  // #3b82f6
+        ("mm-pie", (16, 185, 129)),   // #10b981
+        ("mm-radar", (245, 158, 11)), // #f59e0b
+    ];
+
+    for &(chart_id, expected_rgb) in expected_charts {
+        let selector = format!(r#"[data-chart="{chart_id}"] svg"#);
+        let svg_id = doc
+            .query_selector(&selector)
+            .expect("valid selector")
+            .unwrap_or_else(|| panic!("expected <svg> for {chart_id}"));
+        let tree = doc
+            .get_node(svg_id)
+            .expect("svg node")
+            .element_data()
+            .expect("svg element")
+            .svg_data()
+            .unwrap_or_else(|| panic!("expected Blitz usvg::Tree for {chart_id}"));
+
+        let path_count = count_paths(tree.root());
+        assert!(
+            path_count > 0,
+            "expected non-empty usvg::Tree paths for {chart_id}, got 0"
+        );
+
+        let mut paints = Vec::new();
+        collect_solid_paint_rgbs(tree.root(), &mut paints);
+        assert!(
+            paints.contains(&expected_rgb),
+            "expected resolved non-black series RGB {expected_rgb:?} in {chart_id} usvg::Tree, got {paints:?}"
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------
+// S7 High-Level 6 Charts + Composed (Bar + Line) Blitz Native usvg proof
+// ---------------------------------------------------------------------------
+
+#[component]
+fn HighLevelChartsAndComboApp() -> Element {
+    let bar_data = vec![
+        ChartDatum::new("Jan").with_value("revenue", 120.0),
+        ChartDatum::new("Feb").with_value("revenue", -40.0),
+        ChartDatum::new("Mar").with_value("revenue", 190.0),
+    ];
+    let bar_cfg = ChartConfig::new().with_series("revenue", "Revenue", "#3b82f6");
+
+    let line_data = vec![
+        ChartDatum::new("Mon").with_value("users", 80.0),
+        ChartDatum::new("Tue").with_value("users", 140.0),
+        ChartDatum::new("Wed").with_value("users", 115.0),
+    ];
+    let line_cfg = ChartConfig::new().with_series("users", "Users", "#10b981");
+
+    let area_data = vec![
+        ChartDatum::new("Jan")
+            .with_value("desktop", 180.0)
+            .with_value("mobile", 90.0),
+        ChartDatum::new("Feb")
+            .with_value("desktop", 260.0)
+            .with_value("mobile", 140.0),
+        ChartDatum::new("Mar")
+            .with_value("desktop", 210.0)
+            .with_value("mobile", 120.0),
+    ];
+    let area_cfg = ChartConfig::new()
+        .with_series("desktop", "Desktop", "#8b5cf6")
+        .with_series("mobile", "Mobile", "#ec4899");
+
+    let pie_data = vec![
+        ChartDatum::new("Chrome").with_value("visitors", 275.0),
+        ChartDatum::new("Safari").with_value("visitors", 200.0),
+        ChartDatum::new("Firefox").with_value("visitors", 187.0),
+    ];
+    let pie_cfg = ChartConfig::new()
+        .with_series("chrome", "Chrome", "#f59e0b")
+        .with_series("safari", "Safari", "#10b981")
+        .with_series("firefox", "Firefox", "#3b82f6");
+
+    let radar_data = vec![
+        ChartDatum::new("Speed").with_value("score", 90.0),
+        ChartDatum::new("Safety").with_value("score", 85.0),
+        ChartDatum::new("DX").with_value("score", 92.0),
+        ChartDatum::new("Size").with_value("score", 74.0),
+        ChartDatum::new("Docs").with_value("score", 88.0),
+    ];
+    let radar_cfg = ChartConfig::new().with_series("score", "Score", "#ef4444");
+
+    let radial_data = vec![
+        ChartDatum::new("Desktop").with_value("visitors", 1260.0),
+        ChartDatum::new("Mobile").with_value("visitors", 570.0),
+    ];
+    let radial_cfg = ChartConfig::new()
+        .with_series("desktop", "Desktop", "#06b6d4")
+        .with_series("mobile", "Mobile", "#10b981");
+
+    let combo_ds = ChartDataset::from_datums(vec![
+        ChartDatum::new("Q1")
+            .with_value("revenue", 120.0)
+            .with_value("target", 110.0),
+        ChartDatum::new("Q2")
+            .with_value("revenue", 185.0)
+            .with_value("target", 160.0),
+        ChartDatum::new("Q3")
+            .with_value("revenue", 150.0)
+            .with_value("target", 170.0),
+    ]);
+    let combo_cfg = ChartConfig::new()
+        .with_series("revenue", "Revenue", "#3b82f6")
+        .with_series("target", "Target", "#f59e0b");
+
+    let css = r#"
+        [data-chart="hl-bar"] { --color-revenue: #3b82f6; --border: #d1d5db; --muted-foreground: #6b7280; }
+        [data-chart="hl-line"] { --color-users: #10b981; --border: #d1d5db; --muted-foreground: #6b7280; }
+        [data-chart="hl-area"] { --color-desktop: #8b5cf6; --color-mobile: #ec4899; --border: #d1d5db; --muted-foreground: #6b7280; }
+        [data-chart="hl-pie"] { --color-chrome: #f59e0b; --color-safari: #10b981; --color-firefox: #3b82f6; --foreground: #111827; --muted-foreground: #6b7280; }
+        [data-chart="hl-radar"] { --color-score: #ef4444; --border: #d1d5db; --muted-foreground: #6b7280; }
+        [data-chart="hl-radial"] { --color-desktop: #06b6d4; --color-mobile: #10b981; --muted: #e5e7eb; --foreground: #111827; --muted-foreground: #6b7280; }
+        [data-chart="hl-combo"] { --color-revenue: #3b82f6; --color-target: #f59e0b; --border: #d1d5db; --muted-foreground: #6b7280; }
+    "#;
+
+    rsx! {
+        style { {css} }
+        div {
+            style: "display: flex; flex-direction: column; gap: 12px;",
+            div {
+                style: "width: 320px; height: 180px;",
+                BarChart {
+                    data: bar_data,
+                    config: Some(bar_cfg),
+                    id: "hl-bar",
+                    initial_dimension: Some((320.0, 180.0)),
+                    orientation: BarOrientation::Vertical,
+                    show_zero_rule: true,
+                }
+            }
+            div {
+                style: "width: 320px; height: 180px;",
+                LineChart {
+                    data: line_data,
+                    config: Some(line_cfg),
+                    id: "hl-line",
+                    initial_dimension: Some((320.0, 180.0)),
+                    curve: Some(CurveKind::Natural),
+                    show_dots: true,
+                }
+            }
+            div {
+                style: "width: 320px; height: 180px;",
+                AreaChart {
+                    data: area_data,
+                    config: Some(area_cfg),
+                    id: "hl-area",
+                    initial_dimension: Some((320.0, 180.0)),
+                    stacked: true,
+                    gradient: true,
+                }
+            }
+            div {
+                style: "width: 260px; height: 260px;",
+                PieChart {
+                    data: pie_data,
+                    config: Some(pie_cfg),
+                    id: "hl-pie",
+                    initial_dimension: Some((260.0, 260.0)),
+                    value_key: "visitors",
+                    inner_radius: 48.0,
+                    outer_radius: 90.0,
+                    above_marks: rsx! { CenterLabel { title: "662", subtitle: "Visitors" } },
+                }
+            }
+            div {
+                style: "width: 260px; height: 260px;",
+                RadarChart {
+                    data: radar_data,
+                    config: Some(radar_cfg),
+                    id: "hl-radar",
+                    initial_dimension: Some((260.0, 260.0)),
+                    grid_shape: RadarGridShape::Circle,
+                    show_dots: true,
+                }
+            }
+            div {
+                style: "width: 260px; height: 240px;",
+                RadialChart {
+                    data: radial_data,
+                    config: Some(radial_cfg),
+                    id: "hl-radial",
+                    initial_dimension: Some((260.0, 240.0)),
+                    value_key: "visitors",
+                    max_value: Some(2000.0),
+                    inner_radius: 56.0,
+                    outer_radius: 92.0,
+                    start_angle: -90.0,
+                    end_angle: 90.0,
+                    stacked: true,
+                    above_marks: rsx! { CenterLabel { title: "1,830", subtitle: "Total" } },
+                }
+            }
+            div {
+                style: "width: 340px; height: 180px;",
+                Chart {
+                    dataset: Some(combo_ds),
+                    config: Some(combo_cfg),
+                    id: Some("hl-combo".to_owned()),
+                    initial_dimension: (340.0, 180.0),
+                    Svg {
+                        Grid { horizontal: true, vertical: false }
+                        Axis { placement: AxisPlacement::Bottom }
+                        Axis { placement: AxisPlacement::Left }
+                        Bars { series_keys: Some(vec!["revenue".to_owned()]) }
+                        Spline {
+                            series_keys: Some(vec!["target".to_owned()]),
+                            band_aligned: true,
+                        }
+                        Points {
+                            series_keys: Some(vec!["target".to_owned()]),
+                            band_aligned: true,
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn high_level_six_charts_and_combo_parse_in_usvg_with_resolved_series_paints() {
+    let harness = mount_and_settle(HighLevelChartsAndComboApp);
+    let doc = harness.base();
+
+    let solid_expectations: &[(&str, (u8, u8, u8))] = &[
+        ("hl-bar", (59, 130, 246)),   // #3b82f6
+        ("hl-line", (16, 185, 129)),  // #10b981
+        ("hl-pie", (245, 158, 11)),   // #f59e0b
+        ("hl-radar", (239, 68, 68)),  // #ef4444
+        ("hl-radial", (6, 182, 212)), // #06b6d4
+        ("hl-combo", (59, 130, 246)), // #3b82f6 (Bars)
+    ];
+
+    for &(chart_id, expected_rgb) in solid_expectations {
+        let selector = format!(r#"[data-chart="{chart_id}"] svg"#);
+        let svg_id = doc
+            .query_selector(&selector)
+            .expect("valid selector")
+            .unwrap_or_else(|| panic!("expected <svg> for {chart_id}"));
+        let tree = doc
+            .get_node(svg_id)
+            .expect("svg node")
+            .element_data()
+            .expect("svg element")
+            .svg_data()
+            .unwrap_or_else(|| panic!("expected Blitz usvg::Tree for {chart_id}"));
+
+        assert!(
+            count_paths(tree.root()) > 0,
+            "expected non-empty usvg::Tree paths for {chart_id}"
+        );
+        let mut paints = Vec::new();
+        collect_solid_paint_rgbs(tree.root(), &mut paints);
+        assert!(
+            paints.contains(&expected_rgb),
+            "expected resolved series RGB {expected_rgb:?} in {chart_id}, got {paints:?}"
+        );
+    }
+
+    // Also verify Combo's Spline/Points secondary series (#f59e0b) resolved alongside Bars.
+    {
+        let svg_id = doc
+            .query_selector(r#"[data-chart="hl-combo"] svg"#)
+            .expect("valid selector")
+            .expect("expected hl-combo <svg>");
+        let tree = doc
+            .get_node(svg_id)
+            .expect("svg node")
+            .element_data()
+            .expect("svg element")
+            .svg_data()
+            .expect("expected Blitz usvg::Tree for hl-combo");
+        let mut paints = Vec::new();
+        collect_solid_paint_rgbs(tree.root(), &mut paints);
+        assert!(
+            paints.contains(&(245, 158, 11)),
+            "expected Combo secondary series RGB (245, 158, 11) in hl-combo, got {paints:?}"
+        );
+    }
+
+    // Verify AreaChart gradient stops resolved (#8b5cf6 -> (139, 92, 246)).
+    {
+        let svg_id = doc
+            .query_selector(r#"[data-chart="hl-area"] svg"#)
+            .expect("valid selector")
+            .expect("expected hl-area <svg>");
+        let tree = doc
+            .get_node(svg_id)
+            .expect("svg node")
+            .element_data()
+            .expect("svg element")
+            .svg_data()
+            .expect("expected Blitz usvg::Tree for hl-area");
+        assert!(
+            count_paths(tree.root()) > 0,
+            "expected non-empty usvg::Tree paths for hl-area"
+        );
+        let mut stops = Vec::new();
+        collect_gradient_stop_rgbs(tree.root(), &mut stops);
+        assert!(
+            stops.contains(&(139, 92, 246)),
+            "expected AreaChart gradient stop RGB (139, 92, 246) in hl-area, got {stops:?}"
+        );
+    }
+}
