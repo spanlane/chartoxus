@@ -36,6 +36,10 @@ pub struct AreaChartProps {
     /// When `true`, forces an isolated [`crate::ChartContext`] instead of adopting an ancestor.
     #[props(default)]
     pub standalone: bool,
+    /// Reverses the horizontal category axis (`right..left` instead of `left..right`)
+    /// when `true`.
+    #[props(default)]
+    pub reversed: bool,
     /// Stacks series when `true` (ignored if `stack_mode` is explicitly set; default `false`).
     #[props(default)]
     pub stacked: bool,
@@ -134,6 +138,7 @@ fn AreaChartBody(props: AreaChartBodyProps) -> Element {
     };
     let domain = *ctx.value_domain.read();
     let crosses_zero = domain.0 < 0.0 && domain.1 > 0.0;
+    let effective_cursor = props.show_cursor && ctx.tooltip_cursor() != Some(false);
     let dash = grid_dasharray(props.grid_dashed);
     let (hit_spec, kb_targets) =
         build_cartesian_interaction(&ctx, &resolved_series, false, 0.2, 0.1);
@@ -163,7 +168,7 @@ fn AreaChartBody(props: AreaChartBodyProps) -> Element {
                 Rule { y: Some(0.0) }
             }
             {props.below_marks}
-            if props.show_cursor {
+            if effective_cursor {
                 Highlight { show_line: true, show_band: false }
             }
             Area {
@@ -205,6 +210,7 @@ pub fn AreaChart(props: AreaChartProps) -> Element {
             id: props.id,
             standalone: props.standalone,
             initial_dimension,
+            reversed: props.reversed,
             stack_mode,
             show_x_axis: props.show_x_axis,
             show_y_axis: props.show_y_axis,

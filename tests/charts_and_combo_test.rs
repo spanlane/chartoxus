@@ -467,3 +467,108 @@ fn composed_combo_bar_and_line_shares_coordinate_space_and_interaction() {
     assert!(html.contains("data-chart-tooltip-anchor"));
     assert!(html.contains("Q2"));
 }
+
+#[test]
+fn reversed_cartesian_charts_reverse_x_scale_and_edge_clamp_anchors() {
+    #[component]
+    fn ReversedScaleProbe() -> Element {
+        let ctx = use_chart();
+        let reversed = *ctx.reversed.read();
+        let band = ctx.category_band_scale(0.25, 0.1);
+        let point = ctx.category_point_scale(0.0);
+        let b0 = band.center_index(0).unwrap_or(0.0);
+        let b5 = band.center_index(5).unwrap_or(0.0);
+        let p0 = point.map_index(0).unwrap_or(0.0);
+        let p5 = point.map_index(5).unwrap_or(0.0);
+        rsx! {
+            g {
+                "data-probe-reversed": "{reversed}",
+                "data-probe-band-desc": "{b0 > b5}",
+                "data-probe-point-desc": "{p0 > p5}",
+            }
+        }
+    }
+
+    fn six_month_data() -> Vec<ChartDatum> {
+        vec![
+            ChartDatum::new("Jan").with_value("desktop", 186.0),
+            ChartDatum::new("Feb").with_value("desktop", 305.0),
+            ChartDatum::new("Mar").with_value("desktop", 237.0),
+            ChartDatum::new("Apr").with_value("desktop", 73.0),
+            ChartDatum::new("May").with_value("desktop", 209.0),
+            ChartDatum::new("Jun").with_value("desktop", 214.0),
+        ]
+    }
+
+    #[component]
+    fn ReversedBarApp() -> Element {
+        let cfg = ChartConfig::new().with_series("desktop", "Desktop", "#2563eb");
+        rsx! {
+            BarChart {
+                data: six_month_data(),
+                config: Some(cfg),
+                id: "bar-reversed",
+                initial_dimension: Some((440.0, 240.0)),
+                reversed: true,
+                above_marks: rsx! { ReversedScaleProbe {} },
+            }
+        }
+    }
+
+    let bar_html = render_settled(ReversedBarApp);
+    assert!(bar_html.contains(r#"data-probe-reversed="true""#));
+    assert!(bar_html.contains(r#"data-probe-band-desc="true""#));
+    assert!(bar_html.contains(r#"data-probe-point-desc="true""#));
+    // Index 0 ("Jan") sits at right edge -> text-anchor="end";
+    // Index 5 ("Jun") sits at left edge -> text-anchor="start".
+    assert!(
+        bar_html.contains(r#"text-anchor="end" dominant-baseline="auto">Jan</text>"#),
+        "expected Jan to have text-anchor=\"end\" in reversed BarChart, got:\n{bar_html}"
+    );
+    assert!(
+        bar_html.contains(r#"text-anchor="start" dominant-baseline="auto">Jun</text>"#),
+        "expected Jun to have text-anchor=\"start\" in reversed BarChart, got:\n{bar_html}"
+    );
+
+    #[component]
+    fn ReversedAreaAndLineApp() -> Element {
+        let cfg = ChartConfig::new().with_series("desktop", "Desktop", "#2563eb");
+        rsx! {
+            div {
+                AreaChart {
+                    data: six_month_data(),
+                    config: Some(cfg.clone()),
+                    id: "area-reversed",
+                    initial_dimension: Some((440.0, 240.0)),
+                    reversed: true,
+                    above_marks: rsx! { ReversedScaleProbe {} },
+                }
+                LineChart {
+                    data: six_month_data(),
+                    config: Some(cfg),
+                    id: "line-reversed",
+                    initial_dimension: Some((440.0, 240.0)),
+                    reversed: true,
+                    above_marks: rsx! { ReversedScaleProbe {} },
+                }
+            }
+        }
+    }
+
+    let combo_html = render_settled(ReversedAreaAndLineApp);
+    assert_eq!(combo_html.matches(r#"data-probe-reversed="true""#).count(), 2);
+    assert_eq!(combo_html.matches(r#"data-probe-band-desc="true""#).count(), 2);
+    assert_eq!(combo_html.matches(r#"data-probe-point-desc="true""#).count(), 2);
+    assert_eq!(
+        combo_html
+            .matches(r#"text-anchor="end" dominant-baseline="auto">Jan</text>"#)
+            .count(),
+        2
+    );
+    assert_eq!(
+        combo_html
+            .matches(r#"text-anchor="start" dominant-baseline="auto">Jun</text>"#)
+            .count(),
+        2
+    );
+}

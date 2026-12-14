@@ -2,8 +2,9 @@
 //! structural [`AxisTickFormat`].
 
 use chartcore::{
-    BarOrientation, TextAnchor, compute_x_tick_placements, format_chart_number,
-    format_compact_number, format_utc_timestamp,
+    BarOrientation, TextAnchor, compute_x_tick_placements_for_positions,
+    compute_x_tick_placements_oriented, format_chart_number, format_compact_number,
+    format_utc_timestamp,
 };
 use dioxus::prelude::*;
 
@@ -162,12 +163,26 @@ pub fn Axis(props: AxisProps) -> Element {
         };
 
         if is_category_axis {
-            let placements = compute_x_tick_placements(
-                labels.len(),
-                layout.plot_width,
-                props.min_tick_spacing,
-                props.edge_clamp,
-            );
+            let reversed = *ctx.reversed.read();
+            let positions: Vec<f64> = (0..labels.len())
+                .filter_map(|idx| band_scale.center_index(idx))
+                .collect();
+            let placements = if positions.len() == labels.len() {
+                compute_x_tick_placements_for_positions(
+                    &positions,
+                    layout.plot_width,
+                    props.min_tick_spacing,
+                    props.edge_clamp,
+                )
+            } else {
+                compute_x_tick_placements_oriented(
+                    labels.len(),
+                    layout.plot_width,
+                    props.min_tick_spacing,
+                    props.edge_clamp,
+                    reversed,
+                )
+            };
             for p in placements {
                 if let Some(x) = band_scale.center_index(p.index)
                     && x.is_finite()
@@ -188,8 +203,12 @@ pub fn Axis(props: AxisProps) -> Element {
                 }
             }
         } else {
-            let placements = compute_x_tick_placements(
-                numeric_ticks.len(),
+            let positions: Vec<f64> = numeric_ticks
+                .iter()
+                .map(|&val| value_scale.map(val))
+                .collect();
+            let placements = compute_x_tick_placements_for_positions(
+                &positions,
                 layout.plot_width,
                 props.min_tick_spacing,
                 props.edge_clamp,

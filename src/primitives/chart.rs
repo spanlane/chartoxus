@@ -45,6 +45,10 @@ pub struct ChartProps {
     /// Cartesian axis orientation (`Vertical` or `Horizontal`).
     #[props(default)]
     pub orientation: BarOrientation,
+    /// Reverses the horizontal category axis (`right..left` instead of `left..right`)
+    /// when `true` in vertical orientation.
+    #[props(default)]
+    pub reversed: bool,
     /// Series stacking mode (`None`, `Stacked`, `Expand`, `Diverging`).
     #[props(default)]
     pub stack_mode: StackMode,
@@ -121,10 +125,12 @@ pub fn Chart(props: ChartProps) -> Element {
     let local_padding = use_signal(|| init_padding);
     let local_layout = use_signal(|| init_layout);
     let local_orientation = use_signal(|| props.orientation);
+    let local_reversed = use_signal(|| props.reversed);
     let local_stack_mode = use_signal(|| props.stack_mode);
     let local_value_domain = use_signal(|| init_domain);
     let local_value_ticks = use_signal(|| init_ticks);
     let local_interaction = use_signal(ChartInteractionState::new);
+    let local_tooltip_cursor = use_signal(|| Option::<bool>::None);
     let local_plot_offset = use_signal(|| (0.0_f64, 0.0_f64));
     let local_container_handle = use_hook(|| CopyValue::new(None));
     let local_plot_handle = use_hook(|| CopyValue::new(None));
@@ -138,10 +144,12 @@ pub fn Chart(props: ChartProps) -> Element {
         padding: local_padding,
         layout: local_layout,
         orientation: local_orientation,
+        reversed: local_reversed,
         stack_mode: local_stack_mode,
         value_domain: local_value_domain,
         value_ticks: local_value_ticks,
         interaction: local_interaction,
+        tooltip_cursor: local_tooltip_cursor,
         plot_offset: local_plot_offset,
         container_handle: local_container_handle,
         plot_handle: local_plot_handle,
@@ -155,6 +163,7 @@ pub fn Chart(props: ChartProps) -> Element {
     let prop_dataset = props.dataset.clone();
     let prop_padding = props.padding;
     let prop_orientation = props.orientation;
+    let prop_reversed = props.reversed;
     let prop_stack_mode = props.stack_mode;
     let prop_show_x_axis = props.show_x_axis;
     let prop_show_y_axis = props.show_y_axis;
@@ -169,6 +178,7 @@ pub fn Chart(props: ChartProps) -> Element {
             init_dim,
             prop_padding,
             prop_orientation,
+            prop_reversed,
             prop_stack_mode,
             prop_show_x_axis,
             prop_show_y_axis,
@@ -198,6 +208,9 @@ pub fn Chart(props: ChartProps) -> Element {
             }
             if *ctx.orientation.peek() != prop_orientation {
                 ctx.orientation.set(prop_orientation);
+            }
+            if *ctx.reversed.peek() != prop_reversed {
+                ctx.reversed.set(prop_reversed);
             }
             if *ctx.stack_mode.peek() != prop_stack_mode {
                 ctx.stack_mode.set(prop_stack_mode);

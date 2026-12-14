@@ -3,7 +3,8 @@ use chartoxus::chartcore::{
     Padding, PieLayoutParams, RadialLayoutParams, compute_pie_slices, compute_radial_bars,
 };
 use chartoxus::{
-    Chart, Highlight, PointerHitSpec, Svg, TooltipAnchor, provide_chart_context,
+    AreaChart, BarChart, Chart, Highlight, LineChart, PointerHitSpec, Svg, TooltipAnchor,
+    provide_chart_context,
 };
 use dioxus::prelude::*;
 
@@ -84,8 +85,10 @@ fn tooltip_anchor_pixel_clamp_and_suppressed_behavior() {
     let html_visible = dioxus_ssr::render(&vdom_visible);
 
     assert!(
-        html_visible.contains("data-chart-tooltip-anchor"),
-        "TooltipAnchor must render when active and not suppressed; got: {html_visible}"
+        html_visible.contains("data-chart-tooltip-anchor")
+            && html_visible.contains("visibility: visible;")
+            && html_visible.contains("Tooltip Body"),
+        "TooltipAnchor must render visibly when active and not suppressed; got: {html_visible}"
     );
     assert!(
         html_visible.contains("transform: translate(")
@@ -122,7 +125,8 @@ fn tooltip_anchor_pixel_clamp_and_suppressed_behavior() {
         coords[1]
     );
 
-    // 2. Active with `suppressed: true` -> TooltipAnchor hides, Highlight STILL renders!
+    // 2. Active with `suppressed: true` -> TooltipAnchor stays persistently mounted
+    //    at (0, 0) with `visibility: hidden` and empty children; Highlight STILL renders!
     let mut vdom_suppressed = VirtualDom::new_with_props(
         CaseApp,
         CaseProps {
@@ -136,8 +140,12 @@ fn tooltip_anchor_pixel_clamp_and_suppressed_behavior() {
     let html_suppressed = dioxus_ssr::render(&vdom_suppressed);
 
     assert!(
-        !html_suppressed.contains("data-chart-tooltip-anchor"),
-        "TooltipAnchor must hide when interaction.suppressed is true; got: {html_suppressed}"
+        html_suppressed.contains("data-chart-tooltip-anchor")
+            && html_suppressed.contains("visibility: hidden;")
+            && html_suppressed.contains("transform: translate(0px, 0px);")
+            && html_suppressed.contains("transition: none;")
+            && !html_suppressed.contains("Tooltip Body"),
+        "TooltipAnchor must stay persistently hidden at (0,0) with empty children when suppressed; got: {html_suppressed}"
     );
     assert!(
         html_suppressed.contains("data-chart-highlight-line"),
@@ -238,26 +246,50 @@ fn interaction_dispatch_hover_pin_keyboard_and_escape() {
 fn pointer_hit_spec_resolves_cartesian_and_polar_geometries() {
     let layout = CartesianLayout::new(400.0, 240.0, Padding::new(12.0, 12.0, 28.0, 48.0));
 
-    // CartesianBand
+    // CartesianBand: snaps X to category center, tracks live pointer Y within plot bounds.
     let cart = PointerHitSpec::CartesianBand {
         centers: vec![100.0, 200.0, 300.0],
         anchors: vec![(100.0, 80.0), (200.0, 60.0), (300.0, 120.0)],
     };
     let hit = cart.resolve(210.0, 100.0, &layout);
-    assert_eq!(hit, Some((1, ActiveAnchor::new(200.0, 60.0))));
+    assert_eq!(hit, Some((1, ActiveAnchor::new(200.0, 100.0))));
+    // Vertical pointer move within same category tracks live Y.
+    assert_eq!(
+        cart.resolve(210.0, 150.0, &layout),
+        Some((1, ActiveAnchor::new(200.0, 150.0)))
+    );
+    // Exact plot_y boundaries succeed and stay clamped to [plot_y, plot_y + plot_height].
+    assert_eq!(
+        cart.resolve(210.0, layout.plot_y, &layout),
+        Some((1, ActiveAnchor::new(200.0, layout.plot_y)))
+    );
+    assert_eq!(
+        cart.resolve(210.0, layout.plot_y + layout.plot_height, &layout),
+        Some((1, ActiveAnchor::new(200.0, layout.plot_y + layout.plot_height)))
+    );
+    // Out-of-bounds Y returns None.
     assert_eq!(cart.resolve(210.0, 2.0, &layout), None);
+    assert_eq!(
+        cart.resolve(210.0, layout.plot_y + layout.plot_height + 5.0, &layout),
+        None
+    );
 
-    // HorizontalBand
+    // HorizontalBand: tracks live pointer X within plot bounds, snaps Y to category center.
     let horiz = PointerHitSpec::HorizontalBand {
         centers: vec![50.0, 120.0, 180.0],
         anchors: vec![(200.0, 50.0), (260.0, 120.0), (180.0, 180.0)],
     };
     assert_eq!(
         horiz.resolve(150.0, 118.0, &layout),
+        Some((1, ActiveAnchor::new(150.0, 120.0)))
+    );
+    assert_eq!(
+        horiz.resolve(260.0, 118.0, &layout),
         Some((1, ActiveAnchor::new(260.0, 120.0)))
     );
+    assert_eq!(horiz.resolve(10.0, 118.0, &layout), None);
 
-    // PolarPie
+    // PolarPie: tracks live (px, py) anchor when hit.
     let pie_ds = ChartDataset::from_datums(vec![
         ChartDatum::new("A").with_value("v", 50.0),
         ChartDatum::new("B").with_value("v", 50.0),
@@ -280,10 +312,13 @@ fn pointer_hit_spec_resolves_cartesian_and_polar_geometries() {
     };
     // Donut hole returns None.
     assert_eq!(pie_spec.resolve(150.0, 150.0, &layout), None);
-    // 3 o'clock (inside first 0..180 deg slice) returns Some(0).
-    assert_eq!(pie_spec.resolve(220.0, 150.0, &layout).map(|(i, _)| i), Some(0));
+    // 3 o'clock (inside first 0..180 deg slice) returns Some((0, live(220, 150))).
+    assert_eq!(
+        pie_spec.resolve(220.0, 150.0, &layout),
+        Some((0, ActiveAnchor::new(220.0, 150.0)))
+    );
 
-    // PolarRadar
+    // PolarRadar: tracks live (px, py) anchor when hit.
     let radar_spec = PointerHitSpec::PolarRadar {
         cx: 150.0,
         cy: 150.0,
@@ -292,7 +327,7 @@ fn pointer_hit_spec_resolves_cartesian_and_polar_geometries() {
     };
     assert_eq!(
         radar_spec.resolve(150.0, 90.0, &layout),
-        Some((0, ActiveAnchor::new(150.0, 60.0)))
+        Some((0, ActiveAnchor::new(150.0, 90.0)))
     );
 
     // PolarRadial partial 180° gauge (-90°..90°): bottom empty half returns None.
@@ -316,11 +351,481 @@ fn pointer_hit_spec_resolves_cartesian_and_polar_geometries() {
         bars,
         hit_track: false,
     };
-    // 12 o'clock (top) is inside -90..90 -> hit.
+    // 12 o'clock (top) is inside -90..90 -> hit with live (px, py) anchor.
     assert_eq!(
-        radial_spec.resolve(150.0, 75.0, &layout).map(|(i, _)| i),
-        Some(0)
+        radial_spec.resolve(150.0, 75.0, &layout),
+        Some((0, ActiveAnchor::new(150.0, 75.0)))
     );
     // 6 o'clock (bottom empty half) -> None.
     assert_eq!(radial_spec.resolve(150.0, 225.0, &layout), None);
+}
+
+/// `TooltipAnchor` lifecycle for both `animate_on_enter: true` (default) and
+/// `animate_on_enter: false`, plus `transition_duration_ms: 0`:
+/// - Wrapper `<div data-chart-tooltip-anchor>` stays persistently mounted even when inactive,
+///   at `translate(0px, 0px)` with `visibility: hidden; transition: none;` and empty children.
+/// - `animate_on_enter: true` emits `transition: transform {ms}ms ease;` from Frame 1 so entry
+///   animates smoothly from `(0px, 0px)` to `(abs_x, abs_y)`.
+/// - `animate_on_enter: false` suppresses Frame 1 (`transition: none;`) until the anchor moves,
+///   and resets back to `transition: none;` after `PointerLeave` -> reopen.
+/// - `transition_duration_ms: 0` keeps `transition: none;` in all modes.
+#[test]
+fn tooltip_anchor_transition_lifecycle() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    #[derive(Clone)]
+    struct Harness {
+        ctx: Rc<RefCell<Option<chartoxus::ChartContext>>>,
+        transition_duration_ms: u32,
+        animate_on_enter: bool,
+        start_active: bool,
+    }
+
+    impl PartialEq for Harness {
+        fn eq(&self, other: &Self) -> bool {
+            Rc::ptr_eq(&self.ctx, &other.ctx)
+                && self.transition_duration_ms == other.transition_duration_ms
+                && self.animate_on_enter == other.animate_on_enter
+                && self.start_active == other.start_active
+        }
+    }
+
+    #[component]
+    fn LifecycleApp(harness: Harness) -> Element {
+        let mut ctx = provide_chart_context(
+            ChartConfig::new().with_series("desktop", "Desktop", "#3b82f6"),
+            sample_dataset(),
+            Some("tt-lifecycle".to_owned()),
+            (400.0, 240.0),
+        );
+        let slot = harness.ctx.clone();
+        let start_active = harness.start_active;
+        use_hook(move || {
+            if start_active {
+                ctx.dispatch(InteractionAction::PointerHover {
+                    index: 0,
+                    series: Some("desktop".to_owned()),
+                    anchor: Some(ActiveAnchor::new(100.0, 100.0)),
+                });
+            }
+            *slot.borrow_mut() = Some(ctx);
+        });
+
+        rsx! {
+            Chart {
+                initial_dimension: (400.0, 240.0),
+                TooltipAnchor {
+                    tooltip_size: (140.0, 70.0),
+                    gap: 12.0,
+                    transition_duration_ms: harness.transition_duration_ms,
+                    animate_on_enter: harness.animate_on_enter,
+                    div { "Tooltip Body" }
+                }
+            }
+        }
+    }
+
+    // --- Mode A: animate_on_enter: true (default Recharts-style entry from (0,0)) ---
+    let ctx_enter = Rc::new(RefCell::new(None));
+    let mut vdom_enter = VirtualDom::new_with_props(
+        LifecycleApp,
+        LifecycleAppProps {
+            harness: Harness {
+                ctx: ctx_enter.clone(),
+                transition_duration_ms: 400,
+                animate_on_enter: true,
+                start_active: false,
+            },
+        },
+    );
+    vdom_enter.rebuild_in_place();
+
+    // Inactive initial mount: persistent wrapper at (0px, 0px), hidden, no transition, no children.
+    let html_enter_idle = dioxus_ssr::render(&vdom_enter);
+    assert!(
+        html_enter_idle.contains("data-chart-tooltip-anchor")
+            && html_enter_idle.contains("transform: translate(0px, 0px);")
+            && html_enter_idle.contains("visibility: hidden;")
+            && html_enter_idle.contains("transition: none;")
+            && html_enter_idle.contains("z-index: 50;")
+            && !html_enter_idle.contains("Tooltip Body"),
+        "Inactive TooltipAnchor must persist at (0,0) hidden with empty children; got: {html_enter_idle}"
+    );
+
+    // Frame 1 entry: immediately animates from (0,0) -> (abs_x, abs_y) with 400ms ease.
+    vdom_enter.in_runtime(|| {
+        let mut ctx = ctx_enter.borrow().expect("chart context");
+        ctx.dispatch(InteractionAction::PointerHover {
+            index: 0,
+            series: Some("desktop".to_owned()),
+            anchor: Some(ActiveAnchor::new(100.0, 100.0)),
+        });
+    });
+    vdom_enter.render_immediate(&mut dioxus::core::NoOpMutations);
+    let html_enter_frame1 = dioxus_ssr::render(&vdom_enter);
+    assert!(
+        html_enter_frame1.contains("data-chart-tooltip-anchor")
+            && html_enter_frame1.contains("visibility: visible;")
+            && html_enter_frame1.contains("transition: transform 400ms ease;")
+            && !html_enter_frame1.contains("transform: translate(0px, 0px);")
+            && html_enter_frame1.contains("Tooltip Body"),
+        "animate_on_enter: true must animate from Frame 1; got: {html_enter_frame1}"
+    );
+
+    // PointerLeave resets back to persistent hidden (0,0) with transition: none.
+    vdom_enter.in_runtime(|| {
+        let mut ctx = ctx_enter.borrow().expect("chart context");
+        ctx.dispatch(InteractionAction::PointerLeave);
+    });
+    vdom_enter.render_immediate(&mut dioxus::core::NoOpMutations);
+    let html_enter_left = dioxus_ssr::render(&vdom_enter);
+    assert!(
+        html_enter_left.contains("data-chart-tooltip-anchor")
+            && html_enter_left.contains("transform: translate(0px, 0px);")
+            && html_enter_left.contains("visibility: hidden;")
+            && html_enter_left.contains("transition: none;")
+            && !html_enter_left.contains("Tooltip Body"),
+        "PointerLeave must reset persistent anchor to hidden (0,0); got: {html_enter_left}"
+    );
+
+    // Reopen with animate_on_enter: true animates on Frame 1 again.
+    vdom_enter.in_runtime(|| {
+        let mut ctx = ctx_enter.borrow().expect("chart context");
+        ctx.dispatch(InteractionAction::PointerHover {
+            index: 2,
+            series: Some("desktop".to_owned()),
+            anchor: Some(ActiveAnchor::new(300.0, 140.0)),
+        });
+    });
+    vdom_enter.render_immediate(&mut dioxus::core::NoOpMutations);
+    let html_enter_reopen = dioxus_ssr::render(&vdom_enter);
+    assert!(
+        html_enter_reopen.contains("visibility: visible;")
+            && html_enter_reopen.contains("transition: transform 400ms ease;")
+            && html_enter_reopen.contains("Tooltip Body"),
+        "Reopen with animate_on_enter: true must animate immediately; got: {html_enter_reopen}"
+    );
+
+    // --- Mode B: animate_on_enter: false (Frame-1 suppression preserved) ---
+    let ctx_slot = Rc::new(RefCell::new(None));
+    let mut vdom = VirtualDom::new_with_props(
+        LifecycleApp,
+        LifecycleAppProps {
+            harness: Harness {
+                ctx: ctx_slot.clone(),
+                transition_duration_ms: 400,
+                animate_on_enter: false,
+                start_active: true,
+            },
+        },
+    );
+    vdom.rebuild_in_place();
+
+    // Frame 1: initial mount -> transition: none;
+    let html_frame1 = dioxus_ssr::render(&vdom);
+    assert!(
+        html_frame1.contains("data-chart-tooltip-anchor")
+            && html_frame1.contains("visibility: visible;"),
+        "Frame 1 must render visible TooltipAnchor; got: {html_frame1}"
+    );
+    assert!(
+        html_frame1.contains("transition: none;"),
+        "Frame 1 with animate_on_enter: false must emit `transition: none;`; got: {html_frame1}"
+    );
+
+    // Frame 1b: re-render at the exact same anchor -> still transition: none;
+    vdom.in_runtime(|| {
+        let mut ctx = ctx_slot.borrow().expect("chart context");
+        ctx.dispatch(InteractionAction::PointerHover {
+            index: 0,
+            series: Some("desktop".to_owned()),
+            anchor: Some(ActiveAnchor::new(100.0, 100.0)),
+        });
+    });
+    vdom.render_immediate(&mut dioxus::core::NoOpMutations);
+    let html_frame1b = dioxus_ssr::render(&vdom);
+    assert!(
+        html_frame1b.contains("transition: none;"),
+        "Same-anchor re-render must keep `transition: none;`; got: {html_frame1b}"
+    );
+
+    // Frame 2: anchor move -> transition: transform 400ms ease;
+    vdom.in_runtime(|| {
+        let mut ctx = ctx_slot.borrow().expect("chart context");
+        ctx.dispatch(InteractionAction::PointerHover {
+            index: 1,
+            series: Some("desktop".to_owned()),
+            anchor: Some(ActiveAnchor::new(200.0, 120.0)),
+        });
+    });
+    vdom.render_immediate(&mut dioxus::core::NoOpMutations);
+    let html_frame2 = dioxus_ssr::render(&vdom);
+    assert!(
+        html_frame2.contains("transition: transform 400ms ease;"),
+        "Anchor move must emit `transition: transform 400ms ease;`; got: {html_frame2}"
+    );
+
+    // Frame 3: move back to initial anchor while still active -> still animates!
+    vdom.in_runtime(|| {
+        let mut ctx = ctx_slot.borrow().expect("chart context");
+        ctx.dispatch(InteractionAction::PointerHover {
+            index: 0,
+            series: Some("desktop".to_owned()),
+            anchor: Some(ActiveAnchor::new(100.0, 100.0)),
+        });
+    });
+    vdom.render_immediate(&mut dioxus::core::NoOpMutations);
+    let html_frame3 = dioxus_ssr::render(&vdom);
+    assert!(
+        html_frame3.contains("transition: transform 400ms ease;"),
+        "Returning to initial anchor while still active must retain transition; got: {html_frame3}"
+    );
+
+    // Inactive: PointerLeave hides persistent wrapper at (0,0) and resets transition state.
+    vdom.in_runtime(|| {
+        let mut ctx = ctx_slot.borrow().expect("chart context");
+        ctx.dispatch(InteractionAction::PointerLeave);
+    });
+    vdom.render_immediate(&mut dioxus::core::NoOpMutations);
+    let html_inactive = dioxus_ssr::render(&vdom);
+    assert!(
+        html_inactive.contains("data-chart-tooltip-anchor")
+            && html_inactive.contains("visibility: hidden;")
+            && html_inactive.contains("transform: translate(0px, 0px);")
+            && !html_inactive.contains("Tooltip Body"),
+        "Inactive state must hide persistent TooltipAnchor with empty children; got: {html_inactive}"
+    );
+
+    // Reopen: PointerHover resets back to `transition: none;`.
+    vdom.in_runtime(|| {
+        let mut ctx = ctx_slot.borrow().expect("chart context");
+        ctx.dispatch(InteractionAction::PointerHover {
+            index: 2,
+            series: Some("desktop".to_owned()),
+            anchor: Some(ActiveAnchor::new(300.0, 140.0)),
+        });
+    });
+    vdom.render_immediate(&mut dioxus::core::NoOpMutations);
+    let html_reopen = dioxus_ssr::render(&vdom);
+    assert!(
+        html_reopen.contains("data-chart-tooltip-anchor")
+            && html_reopen.contains("visibility: visible;")
+            && html_reopen.contains("transition: none;"),
+        "Reopening TooltipAnchor after inactive must reset to `transition: none;`; got: {html_reopen}"
+    );
+
+    // Zero duration disables transition even with animate_on_enter: true and after anchor moves.
+    let ctx_slot_zero = Rc::new(RefCell::new(None));
+    let mut vdom_zero = VirtualDom::new_with_props(
+        LifecycleApp,
+        LifecycleAppProps {
+            harness: Harness {
+                ctx: ctx_slot_zero.clone(),
+                transition_duration_ms: 0,
+                animate_on_enter: true,
+                start_active: true,
+            },
+        },
+    );
+    vdom_zero.rebuild_in_place();
+    vdom_zero.in_runtime(|| {
+        let mut ctx = ctx_slot_zero.borrow().expect("chart context");
+        ctx.dispatch(InteractionAction::PointerHover {
+            index: 1,
+            series: Some("desktop".to_owned()),
+            anchor: Some(ActiveAnchor::new(200.0, 120.0)),
+        });
+    });
+    vdom_zero.render_immediate(&mut dioxus::core::NoOpMutations);
+    let html_zero = dioxus_ssr::render(&vdom_zero);
+    assert!(
+        html_zero.contains("transition: none;"),
+        "transition_duration_ms = 0 must disable transition; got: {html_zero}"
+    );
+}
+
+/// `<Highlight>` uses full category slot `step()` width (clamped to plot bounds)
+/// and CSS-overridable presentation attributes without hardcoded `fill-opacity`
+/// or `stroke-opacity`.
+#[test]
+fn highlight_full_slot_step_width_and_css_overridable_attrs() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    #[derive(Clone)]
+    struct ScaleCapture {
+        expected_step: Rc<RefCell<f64>>,
+        expected_bandwidth: Rc<RefCell<f64>>,
+    }
+
+    impl PartialEq for ScaleCapture {
+        fn eq(&self, other: &Self) -> bool {
+            Rc::ptr_eq(&self.expected_step, &other.expected_step)
+        }
+    }
+
+    #[component]
+    fn HighlightApp(capture: ScaleCapture) -> Element {
+        let mut ctx = provide_chart_context(
+            ChartConfig::new().with_series("desktop", "Desktop", "#3b82f6"),
+            sample_dataset(),
+            Some("hl-step".to_owned()),
+            (400.0, 240.0),
+        );
+        let step_slot = capture.expected_step.clone();
+        let bw_slot = capture.expected_bandwidth.clone();
+        use_hook(move || {
+            let scale = ctx.category_band_scale(0.2, 0.1);
+            *step_slot.borrow_mut() = scale.step();
+            *bw_slot.borrow_mut() = scale.bandwidth();
+            ctx.dispatch(InteractionAction::PointerHover {
+                index: 1,
+                series: Some("desktop".to_owned()),
+                anchor: Some(ActiveAnchor::new(200.0, 100.0)),
+            });
+        });
+
+        rsx! {
+            Chart {
+                initial_dimension: (400.0, 240.0),
+                Svg {
+                    Highlight { show_line: true, show_band: true }
+                }
+            }
+        }
+    }
+
+    let expected_step = Rc::new(RefCell::new(0.0));
+    let expected_bandwidth = Rc::new(RefCell::new(0.0));
+    let mut vdom = VirtualDom::new_with_props(
+        HighlightApp,
+        HighlightAppProps {
+            capture: ScaleCapture {
+                expected_step: expected_step.clone(),
+                expected_bandwidth: expected_bandwidth.clone(),
+            },
+        },
+    );
+    vdom.rebuild_in_place();
+    let html = dioxus_ssr::render(&vdom);
+
+    let step = *expected_step.borrow();
+    let bw = *expected_bandwidth.borrow();
+    assert!(step > bw, "step ({step}) must exceed bandwidth ({bw})");
+
+    let expected_w_attr = format!(r#"width="{step:.2}""#);
+    assert!(
+        html.contains(&expected_w_attr),
+        "Highlight band must use full-slot step width ({expected_w_attr}); got: {html}"
+    );
+    assert!(
+        html.contains(r#"fill="var(--muted, #f4f4f5)""#),
+        "Highlight band must use CSS-overridable presentation fill attribute; got: {html}"
+    );
+    assert!(
+        !html.contains("fill-opacity"),
+        "Highlight band must not hardcode fill-opacity; got: {html}"
+    );
+    assert!(
+        html.contains(r#"stroke="var(--border, #e4e4e7)""#),
+        "Highlight line must use CSS-overridable presentation stroke attribute; got: {html}"
+    );
+    assert!(
+        !html.contains("stroke-opacity"),
+        "Highlight line must not hardcode stroke-opacity; got: {html}"
+    );
+}
+
+/// `ChartContext::set_tooltip_cursor` couples tooltip cursor preference to
+/// `BarChart` (enabling band when `Some(true)`), `AreaChart`, and `LineChart`
+/// (disabling cursor line when `Some(false)`).
+#[test]
+fn tooltip_cursor_registration_controls_bar_area_and_line_highlights() {
+    #[derive(Props, Clone, PartialEq)]
+    struct CursorCaseProps {
+        tooltip_cursor: Option<bool>,
+        kind: &'static str,
+    }
+
+    #[component]
+    fn CursorCaseApp(props: CursorCaseProps) -> Element {
+        let mut ctx = provide_chart_context(
+            ChartConfig::new().with_series("desktop", "Desktop", "#3b82f6"),
+            sample_dataset(),
+            Some("cursor-case".to_owned()),
+            (400.0, 240.0),
+        );
+        let cursor_pref = props.tooltip_cursor;
+        use_hook(move || {
+            ctx.set_tooltip_cursor(cursor_pref);
+            ctx.dispatch(InteractionAction::PointerHover {
+                index: 1,
+                series: Some("desktop".to_owned()),
+                anchor: Some(ActiveAnchor::new(200.0, 100.0)),
+            });
+        });
+
+        match props.kind {
+            "bar" => rsx! { BarChart {} },
+            "area" => rsx! { AreaChart {} },
+            "line" => rsx! { LineChart {} },
+            _ => unreachable!(),
+        }
+    }
+
+    let render_case = |kind: &'static str, tooltip_cursor: Option<bool>| -> String {
+        let mut vdom = VirtualDom::new_with_props(
+            CursorCaseApp,
+            CursorCaseProps {
+                tooltip_cursor,
+                kind,
+            },
+        );
+        vdom.rebuild_in_place();
+        vdom.render_immediate(&mut dioxus::core::NoOpMutations);
+        dioxus_ssr::render(&vdom)
+    };
+
+    // BarChart: default show_cursor=false -> None=off, Some(true)=on, Some(false)=off.
+    assert!(
+        !render_case("bar", None).contains("data-chart-highlight-band"),
+        "BarChart without tooltip cursor must not render highlight band"
+    );
+    assert!(
+        render_case("bar", Some(true)).contains("data-chart-highlight-band"),
+        "BarChart with tooltip_cursor=Some(true) must render highlight band"
+    );
+    assert!(
+        !render_case("bar", Some(false)).contains("data-chart-highlight-band"),
+        "BarChart with tooltip_cursor=Some(false) must not render highlight band"
+    );
+
+    // AreaChart: default show_cursor=true -> None=on, Some(true)=on, Some(false)=off.
+    assert!(
+        render_case("area", None).contains("data-chart-highlight-line"),
+        "AreaChart with tooltip_cursor=None must render highlight line"
+    );
+    assert!(
+        render_case("area", Some(true)).contains("data-chart-highlight-line"),
+        "AreaChart with tooltip_cursor=Some(true) must render highlight line"
+    );
+    assert!(
+        !render_case("area", Some(false)).contains("data-chart-highlight-line"),
+        "AreaChart with tooltip_cursor=Some(false) must suppress highlight line"
+    );
+
+    // LineChart: default show_cursor=true -> None=on, Some(true)=on, Some(false)=off.
+    assert!(
+        render_case("line", None).contains("data-chart-highlight-line"),
+        "LineChart with tooltip_cursor=None must render highlight line"
+    );
+    assert!(
+        render_case("line", Some(true)).contains("data-chart-highlight-line"),
+        "LineChart with tooltip_cursor=Some(true) must render highlight line"
+    );
+    assert!(
+        !render_case("line", Some(false)).contains("data-chart-highlight-line"),
+        "LineChart with tooltip_cursor=Some(false) must suppress highlight line"
+    );
 }

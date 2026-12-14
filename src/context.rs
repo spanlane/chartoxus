@@ -222,6 +222,9 @@ pub struct ChartContext {
     pub layout: Signal<CartesianLayout>,
     /// Bar / cartesian axis orientation (`Vertical` or `Horizontal`).
     pub orientation: Signal<BarOrientation>,
+    /// Reverses the horizontal category axis (`right..left` instead of `left..right`)
+    /// when `true` in vertical orientation.
+    pub reversed: Signal<bool>,
     /// Series stacking mode (`None`, `Stacked`, `Expand`, `Diverging`).
     pub stack_mode: Signal<StackMode>,
     /// Resolved nice numeric value domain `(min, max)`.
@@ -230,6 +233,10 @@ pub struct ChartContext {
     pub value_ticks: Signal<Vec<f64>>,
     /// Pure hover-vs-click-pin interaction state.
     pub interaction: Signal<ChartInteractionState>,
+    /// Optional tooltip-registered cursor visibility preference (`Some(true)`
+    /// requests cursor highlight, `Some(false)` suppresses it, `None` defers
+    /// to the chart's own `show_cursor` prop).
+    pub tooltip_cursor: Signal<Option<bool>>,
     /// Measured `(offset_x, offset_y)` of the inner plot root relative to an
     /// outer container (e.g., accounting for a top legend).
     pub plot_offset: Signal<(f64, f64)>,
@@ -296,6 +303,27 @@ impl ChartContext {
         self.dispatch(InteractionAction::ClearAll);
     }
 
+    /// Registers or clears a consumer tooltip's cursor visibility preference.
+    ///
+    /// - `Some(true)`: tooltip requests a chart cursor highlight.
+    /// - `Some(false)`: tooltip explicitly disables the chart cursor highlight.
+    /// - `None`: clears the registration so the chart falls back to its own `show_cursor` prop.
+    pub fn set_tooltip_cursor(&mut self, cursor: Option<bool>) {
+        let current = self.tooltip_cursor.try_peek().ok().map(|v| *v);
+        if current != Some(cursor) {
+            let _ = self
+                .tooltip_cursor
+                .try_write()
+                .map(|mut slot| *slot = cursor);
+        }
+    }
+
+    /// Returns the registered tooltip cursor visibility preference, if any.
+    #[must_use]
+    pub fn tooltip_cursor(&self) -> Option<bool> {
+        *self.tooltip_cursor.read()
+    }
+
     /// Returns ordered series keys from [`Self::config`] when non-empty,
     /// otherwise from [`Self::dataset`].
     #[must_use]
@@ -334,14 +362,21 @@ impl ChartContext {
     }
 
     /// Builds a [`BandScale`] mapping [`Self::category_labels`] across the
-    /// category axis range (`left..right` for vertical, `top..bottom` for
-    /// horizontal orientation).
+    /// category axis range (`left..right` or reversed `right..left` for
+    /// vertical, `top..bottom` for horizontal orientation).
     #[must_use]
     pub fn category_band_scale(&self, padding_inner: f64, padding_outer: f64) -> BandScale {
         let labels = self.category_labels();
         let layout = *self.layout.read();
+        let reversed = *self.reversed.read();
         let range = match *self.orientation.read() {
-            BarOrientation::Vertical => (layout.plot_x, layout.plot_x + layout.plot_width),
+            BarOrientation::Vertical => {
+                if reversed {
+                    (layout.plot_x + layout.plot_width, layout.plot_x)
+                } else {
+                    (layout.plot_x, layout.plot_x + layout.plot_width)
+                }
+            }
             BarOrientation::Horizontal => (layout.plot_y, layout.plot_y + layout.plot_height),
         };
         BandScale::new(labels, range)
@@ -350,14 +385,21 @@ impl ChartContext {
     }
 
     /// Builds a [`PointScale`] mapping [`Self::category_labels`] across the
-    /// category axis range (`left..right` for vertical, `top..bottom` for
-    /// horizontal orientation).
+    /// category axis range (`left..right` or reversed `right..left` for
+    /// vertical, `top..bottom` for horizontal orientation).
     #[must_use]
     pub fn category_point_scale(&self, padding_outer: f64) -> PointScale {
         let labels = self.category_labels();
         let layout = *self.layout.read();
+        let reversed = *self.reversed.read();
         let range = match *self.orientation.read() {
-            BarOrientation::Vertical => (layout.plot_x, layout.plot_x + layout.plot_width),
+            BarOrientation::Vertical => {
+                if reversed {
+                    (layout.plot_x + layout.plot_width, layout.plot_x)
+                } else {
+                    (layout.plot_x, layout.plot_x + layout.plot_width)
+                }
+            }
             BarOrientation::Horizontal => (layout.plot_y, layout.plot_y + layout.plot_height),
         };
         PointScale::new(labels, range).with_padding(padding_outer)
@@ -491,10 +533,12 @@ pub fn provide_chart_context(
     let padding = use_signal(|| init_padding);
     let layout = use_signal(|| init_layout);
     let orientation = use_signal(|| BarOrientation::Vertical);
+    let reversed = use_signal(|| false);
     let stack_mode = use_signal(|| StackMode::None);
     let value_domain = use_signal(|| init_domain);
     let value_ticks = use_signal(|| init_ticks);
     let interaction = use_signal(ChartInteractionState::new);
+    let tooltip_cursor = use_signal(|| Option::<bool>::None);
     let plot_offset = use_signal(|| (0.0_f64, 0.0_f64));
     let container_handle = use_hook(|| CopyValue::new(None));
     let plot_handle = use_hook(|| CopyValue::new(None));
@@ -508,10 +552,12 @@ pub fn provide_chart_context(
         padding,
         layout,
         orientation,
+        reversed,
         stack_mode,
         value_domain,
         value_ticks,
         interaction,
+        tooltip_cursor,
         plot_offset,
         container_handle,
         plot_handle,

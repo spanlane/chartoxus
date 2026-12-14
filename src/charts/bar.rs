@@ -45,6 +45,10 @@ pub struct BarChartProps {
     /// Bar orientation (`Vertical` default, or `Horizontal`).
     #[props(default)]
     pub orientation: BarOrientation,
+    /// Reverses the horizontal category axis (`right..left` instead of `left..right`)
+    /// when `true` in vertical orientation.
+    #[props(default)]
+    pub reversed: bool,
     /// Outer-edge corner radius in CSS pixels (default `4.0`).
     #[props(default = 4.0)]
     pub bar_radius: f64,
@@ -131,6 +135,10 @@ fn BarChartBody(props: BarChartBodyProps) -> Element {
     let domain = *ctx.value_domain.read();
     let crosses_zero = domain.0 < 0.0 && domain.1 > 0.0;
     let is_horizontal = props.orientation == BarOrientation::Horizontal;
+    let effective_cursor = match ctx.tooltip_cursor() {
+        Some(c) => props.show_cursor || c,
+        None => props.show_cursor,
+    };
     let dash = grid_dasharray(props.grid_dashed);
     let (hit_spec, kb_targets) = build_cartesian_interaction(
         &ctx,
@@ -170,7 +178,7 @@ fn BarChartBody(props: BarChartBodyProps) -> Element {
                 }
             }
             {props.below_marks}
-            if props.show_cursor {
+            if effective_cursor {
                 Highlight { show_line: false, show_band: true }
             }
             Bars {
@@ -213,6 +221,7 @@ pub fn BarChart(props: BarChartProps) -> Element {
             standalone: props.standalone,
             initial_dimension,
             orientation: props.orientation,
+            reversed: props.reversed,
             stack_mode,
             show_x_axis: props.show_x_axis,
             show_y_axis: props.show_y_axis,
