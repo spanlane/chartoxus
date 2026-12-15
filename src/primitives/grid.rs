@@ -17,6 +17,9 @@ pub struct GridProps {
     /// Optional SVG `stroke-dasharray` pattern (for example, `"3 3"`).
     #[props(default, into)]
     pub stroke_dasharray: Option<String>,
+    /// Gridline stroke opacity in `[0.0, 1.0]` (default `0.5`).
+    #[props(default = 0.5)]
+    pub stroke_opacity: f64,
     /// Additional CSS classes appended to `"cx-grid"`.
     #[props(default, into)]
     pub class: Option<String>,
@@ -43,6 +46,11 @@ pub fn Grid(props: GridProps) -> Element {
         _ => "cx-grid".to_owned(),
     };
     let dash = props.stroke_dasharray.clone().unwrap_or_default();
+    let stroke_opacity = if props.stroke_opacity.is_finite() {
+        props.stroke_opacity.clamp(0.0, 1.0)
+    } else {
+        0.5
+    };
 
     let h_positions: Vec<f64> = if props.horizontal {
         match orientation {
@@ -91,6 +99,7 @@ pub fn Grid(props: GridProps) -> Element {
                     y2: "{y:.2}",
                     stroke: "currentColor",
                     stroke_width: "1",
+                    stroke_opacity: "{stroke_opacity}",
                     stroke_dasharray: if !dash.is_empty() { "{dash}" },
                 }
             }
@@ -104,6 +113,7 @@ pub fn Grid(props: GridProps) -> Element {
                     y2: "{plot_y_end:.2}",
                     stroke: "currentColor",
                     stroke_width: "1",
+                    stroke_opacity: "{stroke_opacity}",
                     stroke_dasharray: if !dash.is_empty() { "{dash}" },
                 }
             }

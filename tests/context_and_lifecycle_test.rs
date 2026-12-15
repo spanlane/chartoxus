@@ -281,3 +281,124 @@ fn standalone_chart_isolates_from_outer_context() {
         "standalone <Chart> must not inherit outer context id; got: {html}"
     );
 }
+
+/// `ChartContext::datum_anchors` is populated inside `PointerOverlay`'s `use_effect`
+/// and `set_default_index` updates `default_index` idempotently.
+#[test]
+fn datum_anchors_and_default_index_lifecycle() {
+    use chartoxus::{PointerHitSpec, PointerOverlay};
+
+    #[component]
+    fn Probe() -> Element {
+        let ctx = use_chart();
+        let count = ctx.datum_anchors.read().len();
+        let def = *ctx.default_index.read();
+        rsx! {
+            div {
+                "data-anchors-len": "{count}",
+                "data-default-idx": "{def:?}",
+            }
+        }
+    }
+
+    #[component]
+    fn App() -> Element {
+        let mut ctx = provide_chart_context(
+            sample_config(),
+            sample_dataset(),
+            Some("anchors-demo".to_owned()),
+            (400.0, 240.0),
+        );
+        use_hook(move || {
+            ctx.set_default_index(Some(1));
+        });
+
+        let spec = PointerHitSpec::CartesianBand {
+            centers: vec![60.0, 180.0, 300.0],
+            anchors: vec![(60.0, 80.0), (180.0, 50.0), (300.0, 95.0)],
+        };
+
+        rsx! {
+            Chart {
+                PointerOverlay { spec }
+                Probe {}
+            }
+        }
+    }
+
+    let mut vdom = VirtualDom::new(App);
+    vdom.rebuild_in_place();
+    vdom.render_immediate(&mut dioxus::core::NoOpMutations);
+    let html = dioxus_ssr::render(&vdom);
+
+    assert!(
+        html.contains(r#"data-anchors-len="3""#),
+        "PointerOverlay must sync 3 datum_anchors inside use_effect; got: {html}"
+    );
+    assert!(
+        html.contains(r#"data-default-idx="Some(1)""#),
+        "set_default_index must publish Some(1); got: {html}"
+    );
+}
+
+/// `ChartContext::set_canvas_size` synchronously recomputes `layout` and `padding`
+/// alongside `canvas_size` and `measured = true` without waiting for a second
+/// `use_effect` pass.
+#[test]
+fn set_canvas_size_synchronously_updates_layout_and_padding() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    type CtxSlot = Rc<RefCell<Option<ChartContext>>>;
+
+    let ctx_slot: CtxSlot = Rc::new(RefCell::new(None));
+    let ctx_for_app = Rc::clone(&ctx_slot);
+
+    let mut vdom = VirtualDom::new_with_props(
+        move |slot: CtxSlot| {
+            let ctx = provide_chart_context(
+                sample_config(),
+                sample_dataset(),
+                Some("sync-resize".to_owned()),
+                (320.0, 200.0),
+            );
+            *slot.borrow_mut() = Some(ctx);
+            rsx! {
+                Chart {
+                    Svg {}
+                }
+            }
+        },
+        ctx_for_app,
+    );
+
+    vdom.rebuild_in_place();
+    vdom.render_immediate(&mut dioxus::core::NoOpMutations);
+
+    let mut ctx = ctx_slot
+        .borrow()
+        .expect("ChartContext captured during mount");
+
+    vdom.in_runtime(|| {
+        let before_layout = *ctx.layout.peek();
+        assert_eq!(before_layout.width, 320.0);
+        assert_eq!(before_layout.height, 200.0);
+        assert!(!*ctx.measured.peek());
+
+        // Call set_canvas_size without running any effect pass afterwards.
+        ctx.set_canvas_size(640.0, 360.0);
+
+        let after_size = *ctx.canvas_size.peek();
+        let after_layout = *ctx.layout.peek();
+        let after_padding = *ctx.padding.peek();
+        assert_eq!(after_size, (640.0, 360.0));
+        assert!(*ctx.measured.peek());
+        assert_eq!(after_layout.width, 640.0);
+        assert_eq!(after_layout.height, 360.0);
+        assert_eq!(after_padding, after_layout.padding);
+        assert!(
+            after_layout.plot_width > before_layout.plot_width,
+            "layout.plot_width must expand synchronously inside set_canvas_size"
+        );
+    });
+}

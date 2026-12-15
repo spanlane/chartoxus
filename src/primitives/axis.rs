@@ -2,7 +2,7 @@
 //! structural [`AxisTickFormat`].
 
 use chartcore::{
-    BarOrientation, TextAnchor, compute_x_tick_placements_for_positions,
+    BarOrientation, ChartConfig, ChartDataset, TextAnchor, compute_x_tick_placements_for_positions,
     compute_x_tick_placements_oriented, format_chart_number, format_compact_number,
     format_utc_timestamp,
 };
@@ -70,6 +70,56 @@ pub fn format_axis_tick(value: f64, format: &AxisTickFormat) -> String {
     }
 }
 
+/// Category scale positioning strategy for [`Axis`] and [`crate::primitives::Highlight`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AxisCategoryScale {
+    /// Centers each category inside a band slot (`BandScale::center_index`).
+    #[default]
+    Band,
+    /// Maps each category directly to an edge-to-edge point coordinate (`PointScale::map_index`).
+    Point,
+}
+
+/// Structural category label formatter for band/point axes (implements
+/// `PartialEq` for Dioxus prop diffing).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum AxisCategoryFormat {
+    /// Render the datum's raw `label` unchanged.
+    #[default]
+    Verbatim,
+    /// Truncate the datum's `label` to at most `n` Unicode scalar values.
+    Truncate(usize),
+    /// Look up the display label in [`ChartConfig`] (by exact key or ASCII-lowercase key).
+    ConfigLabel,
+    /// Read a custom string field from `datum.meta_for(key)`.
+    MetaKey(String),
+}
+
+fn format_axis_category(
+    raw_label: &str,
+    row_index: usize,
+    format: &AxisCategoryFormat,
+    config: &ChartConfig,
+    dataset: &ChartDataset,
+) -> String {
+    match format {
+        AxisCategoryFormat::Verbatim => raw_label.to_owned(),
+        AxisCategoryFormat::Truncate(n) => raw_label.chars().take(*n).collect(),
+        AxisCategoryFormat::ConfigLabel => config
+            .get(raw_label)
+            .or_else(|| config.get(&raw_label.to_ascii_lowercase()))
+            .filter(|c| !c.label.is_empty())
+            .map(|c| c.label.clone())
+            .unwrap_or_else(|| raw_label.to_owned()),
+        AxisCategoryFormat::MetaKey(key) => dataset
+            .rows
+            .get(row_index)
+            .and_then(|row| row.meta_for(key))
+            .map(str::to_owned)
+            .unwrap_or_else(|| raw_label.to_owned()),
+    }
+}
+
 /// Properties for [`Axis`].
 #[derive(Props, Clone, PartialEq)]
 pub struct AxisProps {
@@ -79,12 +129,29 @@ pub struct AxisProps {
     /// Tick label formatting strategy for numeric/time axes.
     #[props(default)]
     pub format: AxisTickFormat,
+    /// Label formatting strategy for category axes.
+    #[props(default)]
+    pub category_format: AxisCategoryFormat,
+    /// Category scale positioning strategy (`Band` default for bars, `Point` for area/line).
+    #[props(default)]
+    pub category_scale: AxisCategoryScale,
+    /// Pixel margin between the axis baseline and horizontal tick labels (default `8.0`).
+    #[props(default = 8.0)]
+    pub tick_margin: f64,
     /// Optional override for the target number of numeric ticks.
     #[props(default)]
     pub tick_count: Option<usize>,
     /// Minimum horizontal pixel spacing between visible X-axis ticks (default `56.0`).
     #[props(default = 56.0)]
     pub min_tick_spacing: f64,
+    /// Optional edge-to-edge pixel gap between adjacent visible X-axis tick labels.
+    ///
+    /// When `Some(gap)` is provided, horizontal tick spacing is computed as
+    /// `(estimated_max_label_width + gap.max(0.0)).max(1.0)` using formatted
+    /// tick labels (`max_chars * 7.0` px at 12px font size). When `None`,
+    /// falls back to [`Self::min_tick_spacing`].
+    #[props(default)]
+    pub min_tick_gap: Option<f64>,
     /// When `true`, anchors the first horizontal tick to `text-anchor="start"`
     /// and the last horizontal tick to `text-anchor="end"` so edge labels stay
     /// inside the plot bounds.
@@ -123,7 +190,21 @@ pub fn Axis(props: AxisProps) -> Element {
     let orientation = *ctx.orientation.read();
     let value_scale = ctx.linear_value_scale();
     let band_scale = ctx.category_band_scale(0.2, 0.1);
+    let point_scale = ctx.category_point_scale(0.0);
     let labels = ctx.category_labels();
+    let config = ctx.config.read().clone();
+    let dataset = ctx.dataset.read().clone();
+    let tick_margin = if props.tick_margin.is_finite() {
+        props.tick_margin.max(0.0)
+    } else {
+        8.0
+    };
+    let category_coord = |idx: usize| -> Option<f64> {
+        match props.category_scale {
+            AxisCategoryScale::Band => band_scale.center_index(idx),
+            AxisCategoryScale::Point => point_scale.map_index(idx),
+        }
+    };
 
     let numeric_ticks: Vec<f64> = match props.tick_count {
         Some(count) => value_scale.ticks(count),
@@ -157,37 +238,55 @@ pub fn Axis(props: AxisProps) -> Element {
             _ => plot_y_end,
         };
         let (tick_dy, text_y, dom_baseline) = match props.placement {
-            AxisPlacement::Bottom => (4.0, plot_y_end + 16.0, "auto"),
-            AxisPlacement::Top => (-4.0, plot_y - 8.0, "auto"),
-            _ => (4.0, plot_y_end + 16.0, "auto"),
+            AxisPlacement::Bottom => (4.0, plot_y_end + tick_margin + 10.0, "auto"),
+            AxisPlacement::Top => (-4.0, plot_y - tick_margin, "auto"),
+            _ => (4.0, plot_y_end + tick_margin + 10.0, "auto"),
         };
 
         if is_category_axis {
             let reversed = *ctx.reversed.read();
-            let positions: Vec<f64> = (0..labels.len())
-                .filter_map(|idx| band_scale.center_index(idx))
+            let formatted_labels: Vec<String> = labels
+                .iter()
+                .enumerate()
+                .map(|(idx, raw)| {
+                    format_axis_category(raw, idx, &props.category_format, &config, &dataset)
+                })
                 .collect();
+            let effective_spacing = match props.min_tick_gap {
+                Some(gap) => {
+                    let safe_gap = if gap.is_finite() { gap.max(0.0) } else { 0.0 };
+                    let max_chars = formatted_labels
+                        .iter()
+                        .map(|s| s.chars().count())
+                        .max()
+                        .unwrap_or(0);
+                    let est_label_width = (max_chars as f64) * 7.0;
+                    (est_label_width + safe_gap).max(1.0)
+                }
+                None => props.min_tick_spacing,
+            };
+            let positions: Vec<f64> = (0..labels.len()).filter_map(category_coord).collect();
             let placements = if positions.len() == labels.len() {
                 compute_x_tick_placements_for_positions(
                     &positions,
                     layout.plot_width,
-                    props.min_tick_spacing,
+                    effective_spacing,
                     props.edge_clamp,
                 )
             } else {
                 compute_x_tick_placements_oriented(
                     labels.len(),
                     layout.plot_width,
-                    props.min_tick_spacing,
+                    effective_spacing,
                     props.edge_clamp,
                     reversed,
                 )
             };
             for p in placements {
-                if let Some(x) = band_scale.center_index(p.index)
+                if let Some(x) = category_coord(p.index)
                     && x.is_finite()
                 {
-                    let label = labels.get(p.index).cloned().unwrap_or_default();
+                    let label = formatted_labels.get(p.index).cloned().unwrap_or_default();
                     rendered.push(RenderedTick {
                         key: format!("cat-{}", p.index),
                         x,
@@ -203,6 +302,23 @@ pub fn Axis(props: AxisProps) -> Element {
                 }
             }
         } else {
+            let formatted_labels: Vec<String> = numeric_ticks
+                .iter()
+                .map(|&val| format_axis_tick(val, &props.format))
+                .collect();
+            let effective_spacing = match props.min_tick_gap {
+                Some(gap) => {
+                    let safe_gap = if gap.is_finite() { gap.max(0.0) } else { 0.0 };
+                    let max_chars = formatted_labels
+                        .iter()
+                        .map(|s| s.chars().count())
+                        .max()
+                        .unwrap_or(0);
+                    let est_label_width = (max_chars as f64) * 7.0;
+                    (est_label_width + safe_gap).max(1.0)
+                }
+                None => props.min_tick_spacing,
+            };
             let positions: Vec<f64> = numeric_ticks
                 .iter()
                 .map(|&val| value_scale.map(val))
@@ -210,13 +326,14 @@ pub fn Axis(props: AxisProps) -> Element {
             let placements = compute_x_tick_placements_for_positions(
                 &positions,
                 layout.plot_width,
-                props.min_tick_spacing,
+                effective_spacing,
                 props.edge_clamp,
             );
             for p in placements {
                 if let Some(&val) = numeric_ticks.get(p.index) {
                     let x = value_scale.map(val);
                     if x.is_finite() {
+                        let label = formatted_labels.get(p.index).cloned().unwrap_or_default();
                         rendered.push(RenderedTick {
                             key: format!("val-{}", p.index),
                             x,
@@ -227,7 +344,7 @@ pub fn Axis(props: AxisProps) -> Element {
                             tick_y2: baseline_y + tick_dy,
                             anchor: p.anchor,
                             dominant_baseline: dom_baseline,
-                            label: format_axis_tick(val, &props.format),
+                            label,
                         });
                     }
                 }
@@ -247,9 +364,16 @@ pub fn Axis(props: AxisProps) -> Element {
 
         if is_category_axis {
             for (idx, label) in labels.iter().enumerate() {
-                if let Some(y) = band_scale.center_index(idx)
+                if let Some(y) = category_coord(idx)
                     && y.is_finite()
                 {
+                    let formatted = format_axis_category(
+                        label,
+                        idx,
+                        &props.category_format,
+                        &config,
+                        &dataset,
+                    );
                     rendered.push(RenderedTick {
                         key: format!("cat-{idx}"),
                         x: text_x,
@@ -260,7 +384,7 @@ pub fn Axis(props: AxisProps) -> Element {
                         tick_y2: y,
                         anchor,
                         dominant_baseline: "central",
-                        label: label.clone(),
+                        label: formatted,
                     });
                 }
             }
@@ -326,7 +450,7 @@ pub fn Axis(props: AxisProps) -> Element {
                         x: "{tick.x:.2}",
                         y: "{tick.y:.2}",
                         fill: "currentColor",
-                        font_size: "11",
+                        font_size: "12",
                         text_anchor: "{tick.anchor.as_svg_attr()}",
                         dominant_baseline: "{tick.dominant_baseline}",
                         "{tick.label}"

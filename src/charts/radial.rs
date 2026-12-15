@@ -3,7 +3,8 @@
 //! `<KeyboardHitLayer>`, and optional `<TooltipAnchor>`.
 
 use chartcore::{
-    ChartConfig, ChartDatum, Padding, RadialLayoutParams, compute_radial_bars, format_chart_number,
+    ChartConfig, ChartDatum, Padding, RadialLayoutParams, build_radial_label_arc_path,
+    compute_radial_bars, format_chart_number, sanitize_css_ident,
 };
 use dioxus::prelude::*;
 
@@ -52,6 +53,30 @@ pub struct RadialChartProps {
     /// End angle in degrees (`360.0` = full circle; e.g. `-90.0..90.0` for semicircle).
     #[props(default = 360.0)]
     pub end_angle: f64,
+    /// Optional corner radius applied to radial arcs (defaults to `4.0`).
+    #[props(default)]
+    pub corner_radius: Option<f64>,
+    /// Optional radial pixel gap between concentric rings (defaults to `4.0`).
+    #[props(default)]
+    pub ring_gap: Option<f64>,
+    /// Optional Blitz-safe sibling stroke width in CSS pixels.
+    #[props(default)]
+    pub stroke_width: Option<f64>,
+    /// Optional sibling stroke CSS color when `stroke_width > 0.0`.
+    #[props(default, into)]
+    pub stroke_color: Option<String>,
+    /// Optional explicit track inner radius forwarded to `<Arc>`.
+    #[props(default)]
+    pub track_inner_radius: Option<f64>,
+    /// Optional explicit track outer radius forwarded to `<Arc>`.
+    #[props(default)]
+    pub track_outer_radius: Option<f64>,
+    /// Renders concentric circular polar grid rings when `true` (default `false`).
+    #[props(default)]
+    pub show_grid: bool,
+    /// Renders curved `<textPath>` labels along each radial ring when `true` (default `false`).
+    #[props(default)]
+    pub show_labels: bool,
     /// Renders an underlying background track arc for each ring/gauge when `true` (default `true`).
     #[props(default = true)]
     pub show_track: bool,
@@ -69,6 +94,9 @@ pub struct RadialChartProps {
     /// (for example, `<CenterLabel>`).
     #[props(default = VNode::empty())]
     pub above_marks: Element,
+    /// Enables the dual-host CSS entry transition on the marks layer (default `true`).
+    #[props(default = true)]
+    pub animate: bool,
     /// Optional tooltip content rendered inside `<TooltipAnchor>`.
     #[props(default, into)]
     pub tooltip: Option<Element>,
@@ -88,11 +116,20 @@ struct RadialChartBodyProps {
     outer_radius: f64,
     start_angle: f64,
     end_angle: f64,
+    corner_radius: Option<f64>,
+    ring_gap: Option<f64>,
+    stroke_width: Option<f64>,
+    stroke_color: Option<String>,
+    track_inner_radius: Option<f64>,
+    track_outer_radius: Option<f64>,
+    show_grid: bool,
+    show_labels: bool,
     show_track: bool,
     stacked: bool,
     hit_track: bool,
     below_marks: Element,
     above_marks: Element,
+    animate: bool,
     tooltip: Option<Element>,
 }
 
@@ -103,6 +140,16 @@ fn RadialChartBody(props: RadialChartBodyProps) -> Element {
     let cx = w * 0.5;
     let cy = h * 0.5;
     let fallback_keys = ctx.series_keys();
+
+    let corner_radius = props
+        .corner_radius
+        .filter(|v| v.is_finite() && *v >= 0.0)
+        .unwrap_or(4.0);
+    let ring_gap = props
+        .ring_gap
+        .filter(|v| v.is_finite() && *v >= 0.0)
+        .unwrap_or(4.0);
+    let chart_id = sanitize_css_ident(&ctx.id.read());
 
     let (bars, bar_colors) = {
         let dataset = ctx.dataset.read();
@@ -119,8 +166,8 @@ fn RadialChartBody(props: RadialChartBodyProps) -> Element {
                 outer_radius: props.outer_radius.max(props.inner_radius + 1.0),
                 start_angle_deg: props.start_angle,
                 end_angle_deg: props.end_angle,
-                corner_radius: 4.0,
-                ring_gap: 4.0,
+                corner_radius,
+                ring_gap,
                 max_value: props.max_value,
                 stacked: props.stacked,
             },
@@ -169,9 +216,74 @@ fn RadialChartBody(props: RadialChartBodyProps) -> Element {
         hit_track: props.hit_track,
     };
 
+    let label_arcs: Vec<(String, String, String)> = if props.show_labels {
+        bars.iter()
+            .enumerate()
+            .filter_map(|(idx, bar)| {
+                let mid_r = (bar.inner_radius + bar.outer_radius) * 0.5;
+                let d = build_radial_label_arc_path(
+                    cx,
+                    cy,
+                    mid_r,
+                    bar.track_start_angle,
+                    bar.track_end_angle,
+                );
+                if d.is_empty() {
+                    None
+                } else {
+                    let path_id = format!("cx-radial-label-{chart_id}-{idx}");
+                    Some((path_id, d, bar.label.clone()))
+                }
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+
+    let grid_radii: Vec<f64> = if props.show_grid {
+        let mut radii = Vec::new();
+        for bar in &bars {
+            if bar.inner_radius.is_finite() && bar.inner_radius > 0.0 {
+                radii.push(bar.inner_radius);
+            }
+            if bar.outer_radius.is_finite() && bar.outer_radius > 0.0 {
+                radii.push(bar.outer_radius);
+            }
+        }
+        radii.sort_by(|a, b| a.total_cmp(b));
+        radii.dedup_by(|a, b| (*a - *b).abs() < 0.5);
+        radii
+    } else {
+        Vec::new()
+    };
+
     rsx! {
         Svg {
+            if props.show_grid && !grid_radii.is_empty() {
+                g {
+                    "data-chart-radial-grid": "",
+                    class: "cx-radial-grid",
+                    for (g_idx, r) in grid_radii.iter().enumerate() {
+                        circle {
+                            key: "radial-grid-{g_idx}",
+                            "data-chart-radial-grid-ring": "",
+                            cx: "{cx:.2}",
+                            cy: "{cy:.2}",
+                            r: "{r:.2}",
+                            fill: "none",
+                            style: "color: var(--border, #d1d5db);",
+                            stroke: "currentColor",
+                            stroke_width: "1",
+                        }
+                    }
+                }
+            }
             {props.below_marks}
+        }
+        Svg {
+            marks_overlay: true,
+            entry_animation: Some("reveal-radial"),
+            animate: props.animate,
             g {
                 "data-chart-radial": "",
                 class: "cx-radial-bars",
@@ -184,11 +296,46 @@ fn RadialChartBody(props: RadialChartBodyProps) -> Element {
                         outer_radius: bar.outer_radius,
                         start_angle_deg: bar.start_angle.to_degrees(),
                         end_angle_deg: bar.end_angle.to_degrees(),
-                        corner_radius: 4.0,
+                        corner_radius,
                         color: bar_colors[idx].clone(),
                         show_track: props.show_track && (!props.stacked || idx == 0),
                         track_start_angle_deg: Some(bar.track_start_angle.to_degrees()),
                         track_end_angle_deg: Some(bar.track_end_angle.to_degrees()),
+                        track_inner_radius: props.track_inner_radius,
+                        track_outer_radius: props.track_outer_radius,
+                        stroke_width: props.stroke_width,
+                        stroke_color: props.stroke_color.clone(),
+                    }
+                }
+            }
+            if !label_arcs.is_empty() {
+                defs {
+                    for (path_id, d, _) in label_arcs.iter() {
+                        path {
+                            key: "radial-label-def-{path_id}",
+                            id: "{path_id}",
+                            d: "{d}",
+                        }
+                    }
+                }
+                g {
+                    "data-chart-radial-labels": "",
+                    class: "cx-radial-labels",
+                    for (path_id, _, label) in label_arcs.iter() {
+                        text {
+                            key: "radial-label-text-{path_id}",
+                            "data-chart-radial-label": "",
+                            class: "cx-radial-label",
+                            font_size: "12",
+                            dominant_baseline: "central",
+                            style: "color: var(--background, #ffffff);",
+                            fill: "currentColor",
+                            textPath {
+                                "href": format!("#{path_id}"),
+                                start_offset: "2%",
+                                "{label}"
+                            }
+                        }
                     }
                 }
             }
@@ -231,11 +378,20 @@ pub fn RadialChart(props: RadialChartProps) -> Element {
                 outer_radius: props.outer_radius,
                 start_angle: props.start_angle,
                 end_angle: props.end_angle,
+                corner_radius: props.corner_radius,
+                ring_gap: props.ring_gap,
+                stroke_width: props.stroke_width,
+                stroke_color: props.stroke_color,
+                track_inner_radius: props.track_inner_radius,
+                track_outer_radius: props.track_outer_radius,
+                show_grid: props.show_grid,
+                show_labels: props.show_labels,
                 show_track: props.show_track,
                 stacked: props.stacked,
                 hit_track: props.hit_track,
                 below_marks: props.below_marks,
                 above_marks: props.above_marks,
+                animate: props.animate,
                 tooltip: props.tooltip,
             }
         }

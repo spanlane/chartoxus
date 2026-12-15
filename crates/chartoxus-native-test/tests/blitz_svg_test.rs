@@ -605,21 +605,43 @@ fn high_level_six_charts_and_combo_parse_in_usvg_with_resolved_series_paints() {
     let harness = mount_and_settle(HighLevelChartsAndComboApp);
     let doc = harness.base();
 
-    let solid_expectations: &[(&str, (u8, u8, u8))] = &[
-        ("hl-bar", (59, 130, 246)),   // #3b82f6
-        ("hl-line", (16, 185, 129)),  // #10b981
-        ("hl-pie", (245, 158, 11)),   // #f59e0b
-        ("hl-radar", (239, 68, 68)),  // #ef4444
-        ("hl-radial", (6, 182, 212)), // #06b6d4
-        ("hl-combo", (59, 130, 246)), // #3b82f6 (Bars)
+    let solid_expectations: &[(&str, Option<&str>, (u8, u8, u8))] = &[
+        ("hl-bar", Some("reveal-bar-y"), (59, 130, 246)),    // #3b82f6
+        ("hl-line", Some("reveal-x"), (16, 185, 129)),       // #10b981
+        ("hl-pie", Some("reveal-pie"), (245, 158, 11)),      // #f59e0b
+        ("hl-radar", Some("reveal-radar"), (239, 68, 68)),   // #ef4444
+        ("hl-radial", Some("reveal-radial"), (6, 182, 212)), // #06b6d4
+        ("hl-combo", None, (59, 130, 246)),                  // #3b82f6 (Bars, raw composed single-svg)
     ];
 
-    for &(chart_id, expected_rgb) in solid_expectations {
-        let selector = format!(r#"[data-chart="{chart_id}"] svg"#);
+    for &(chart_id, expected_entry, expected_rgb) in solid_expectations {
+        let has_marks_layer = expected_entry.is_some();
+        if let Some(entry_name) = expected_entry {
+            let layer_selector = format!(r#"[data-chart="{chart_id}"] div[data-chart-marks-layer]"#);
+            let layer_id = doc
+                .query_selector(&layer_selector)
+                .expect("valid layer selector")
+                .unwrap_or_else(|| panic!("expected div[data-chart-marks-layer] for {chart_id}"));
+            let layer_elem = doc
+                .get_node(layer_id)
+                .expect("layer node")
+                .element_data()
+                .expect("layer element");
+            assert_eq!(
+                layer_elem.attr(LocalName::from("data-chart-entry")),
+                Some(entry_name),
+                "expected data-chart-entry=\"{entry_name}\" for {chart_id}"
+            );
+        }
+        let selector = if has_marks_layer {
+            format!(r#"[data-chart="{chart_id}"] svg[data-chart-marks-svg]"#)
+        } else {
+            format!(r#"[data-chart="{chart_id}"] svg"#)
+        };
         let svg_id = doc
             .query_selector(&selector)
             .expect("valid selector")
-            .unwrap_or_else(|| panic!("expected <svg> for {chart_id}"));
+            .unwrap_or_else(|| panic!("expected <svg> for {chart_id} ({selector})"));
         let tree = doc
             .get_node(svg_id)
             .expect("svg node")
@@ -663,10 +685,16 @@ fn high_level_six_charts_and_combo_parse_in_usvg_with_resolved_series_paints() {
 
     // Verify AreaChart gradient stops resolved (#8b5cf6 -> (139, 92, 246)).
     {
+        assert!(
+            doc.query_selector(r#"[data-chart="hl-area"] div[data-chart-marks-layer]"#)
+                .expect("valid layer selector")
+                .is_some(),
+            "expected div[data-chart-marks-layer] for hl-area"
+        );
         let svg_id = doc
-            .query_selector(r#"[data-chart="hl-area"] svg"#)
+            .query_selector(r#"[data-chart="hl-area"] svg[data-chart-marks-svg]"#)
             .expect("valid selector")
-            .expect("expected hl-area <svg>");
+            .expect("expected hl-area svg[data-chart-marks-svg]");
         let tree = doc
             .get_node(svg_id)
             .expect("svg node")
@@ -683,6 +711,156 @@ fn high_level_six_charts_and_combo_parse_in_usvg_with_resolved_series_paints() {
         assert!(
             stops.contains(&(139, 92, 246)),
             "expected AreaChart gradient stop RGB (139, 92, 246) in hl-area, got {stops:?}"
+        );
+    }
+}
+
+#[component]
+fn Track3BlitzParityApp() -> Element {
+    let pie_data = vec![
+        ChartDatum::new("Chrome").with_value("visitors", 275.0),
+        ChartDatum::new("Safari").with_value("visitors", 200.0),
+        ChartDatum::new("Firefox").with_value("visitors", 187.0),
+    ];
+    let pie_cfg = ChartConfig::new()
+        .with_series("chrome", "Chrome", "#2563eb")
+        .with_series("safari", "Safari", "#10b981")
+        .with_series("firefox", "Firefox", "#f59e0b");
+
+    let radar_data = vec![
+        ChartDatum::new("Jan").with_value("desktop", 186.0),
+        ChartDatum::new("Feb").with_value("desktop", 305.0),
+        ChartDatum::new("Mar").with_value("desktop", 237.0),
+        ChartDatum::new("Apr").with_value("desktop", 273.0),
+    ];
+    let radar_cfg = ChartConfig::new().with_series("desktop", "Desktop", "#ef4444");
+
+    let radial_data = vec![
+        ChartDatum::new("Chrome").with_value("visitors", 275.0),
+        ChartDatum::new("Safari").with_value("visitors", 200.0),
+    ];
+    let radial_cfg = ChartConfig::new()
+        .with_series("chrome", "Chrome", "#06b6d4")
+        .with_series("safari", "Safari", "#8b5cf6");
+
+    let mut hl_ctx = chartoxus::provide_chart_context(
+        ChartConfig::new().with_series("desktop", "Desktop", "#3b82f6"),
+        ChartDataset::from_datums(vec![
+            ChartDatum::new("Jan").with_value("desktop", 100.0),
+            ChartDatum::new("Feb").with_value("desktop", 200.0),
+        ]),
+        Some("t3-hl".to_owned()),
+        (320.0, 180.0),
+    );
+    use_hook(move || {
+        hl_ctx.dispatch(chartcore::InteractionAction::PointerHover {
+            index: 1,
+            series: Some("desktop".to_owned()),
+            anchor: Some(chartcore::ActiveAnchor::new(160.0, 90.0)),
+        });
+    });
+
+    rsx! {
+        div {
+            style: "display: flex; flex-direction: column; gap: 8px; --muted: #f4f4f5; --border: #e4e4e7; --background: #ffffff; --foreground: #111827; --muted-foreground: #6b7280;",
+            div {
+                style: "width: 320px; height: 180px;",
+                Chart {
+                    initial_dimension: (320.0, 180.0),
+                    Svg {
+                        chartoxus::Highlight { show_line: true, show_band: true }
+                    }
+                }
+            }
+            div {
+                style: "width: 260px; height: 260px;",
+                PieChart {
+                    standalone: true,
+                    data: pie_data,
+                    config: Some(pie_cfg),
+                    id: "t3-pie",
+                    initial_dimension: Some((260.0, 260.0)),
+                    value_key: "visitors",
+                    inner_radius: 44.0,
+                    outer_radius: 84.0,
+                    stroke_width: Some(2.0),
+                    stroke_color: Some("#ffffff".to_owned()),
+                    active_index: Some(0),
+                    active_ring_offsets: Some((8.0, 14.0)),
+                }
+            }
+            div {
+                style: "width: 260px; height: 260px;",
+                RadarChart {
+                    standalone: true,
+                    data: radar_data,
+                    config: Some(radar_cfg),
+                    id: "t3-radar",
+                    initial_dimension: Some((260.0, 260.0)),
+                    grid_fill: Some("#2563eb".to_owned()),
+                    grid_fill_opacity: Some(0.2),
+                    show_radius_axis: true,
+                    radius_axis_angle_deg: Some(30.0),
+                }
+            }
+            div {
+                style: "width: 260px; height: 260px;",
+                RadialChart {
+                    standalone: true,
+                    data: radial_data,
+                    config: Some(radial_cfg),
+                    id: "t3-radial",
+                    initial_dimension: Some((260.0, 260.0)),
+                    value_key: "visitors",
+                    stroke_width: Some(2.0),
+                    show_grid: true,
+                    show_labels: true,
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn track3_blitz_usvg_highlight_pie_stroke_radar_fill_and_radial_textpath() {
+    let harness = mount_and_settle(Track3BlitzParityApp);
+    let doc = harness.base();
+
+    for (chart_id, has_marks_layer) in [
+        ("t3-hl", false),
+        ("t3-pie", true),
+        ("t3-radar", true),
+        ("t3-radial", true),
+    ] {
+        if has_marks_layer {
+            let layer_selector = format!(r#"[data-chart="{chart_id}"] div[data-chart-marks-layer]"#);
+            assert!(
+                doc.query_selector(&layer_selector)
+                    .expect("valid layer selector")
+                    .is_some(),
+                "expected div[data-chart-marks-layer] for {chart_id}"
+            );
+        }
+        let selector = if has_marks_layer {
+            format!(r#"[data-chart="{chart_id}"] svg[data-chart-marks-svg]"#)
+        } else {
+            format!(r#"[data-chart="{chart_id}"] svg"#)
+        };
+        let svg_id = doc
+            .query_selector(&selector)
+            .expect("valid selector")
+            .unwrap_or_else(|| panic!("expected <svg> for {chart_id} ({selector})"));
+        let tree = doc
+            .get_node(svg_id)
+            .expect("svg node")
+            .element_data()
+            .expect("svg element")
+            .svg_data()
+            .unwrap_or_else(|| panic!("expected Blitz usvg::Tree for {chart_id}"));
+
+        assert!(
+            count_paths(tree.root()) > 0,
+            "expected non-empty usvg::Tree paths for {chart_id}"
         );
     }
 }

@@ -10,6 +10,7 @@ use dioxus::prelude::*;
 
 use crate::charts::{chart_class, dataset_from_prop, series_override, with_default_slot};
 use crate::context::{DEFAULT_INITIAL_DIMENSION, use_chart};
+use crate::primitives::marks::radar::SpokeLabelRenderer;
 use crate::primitives::{
     Chart, KeyboardHitLayer, KeyboardHitTarget, PointerHitSpec, PointerOverlay, RadarGrid,
     RadarSeries, Svg, TooltipAnchor,
@@ -45,6 +46,30 @@ pub struct RadarChartProps {
     /// Renders concentric grid rings and radial spokes when `true` (default `true`).
     #[props(default = true)]
     pub show_grid: bool,
+    /// Optional independent override for concentric grid rings (defaults to `show_grid`).
+    #[props(default)]
+    pub show_rings: Option<bool>,
+    /// Optional independent override for radial spoke lines (defaults to `show_grid`).
+    #[props(default)]
+    pub show_spokes: Option<bool>,
+    /// Optional CSS fill color for the radar grid background ring.
+    #[props(default, into)]
+    pub grid_fill: Option<String>,
+    /// Optional fill opacity for `grid_fill`.
+    #[props(default)]
+    pub grid_fill_opacity: Option<f64>,
+    /// Optional explicit absolute CSS pixel radii for concentric grid rings.
+    #[props(default)]
+    pub custom_radii: Option<Vec<f64>>,
+    /// Renders radial value axis ticks when `true`.
+    #[props(default)]
+    pub show_radius_axis: bool,
+    /// Angle in degrees for radius axis ticks.
+    #[props(default)]
+    pub radius_axis_angle_deg: Option<f64>,
+    /// Optional custom spoke label renderer `(spoke_index, label, x, y, text_anchor) -> Element`.
+    #[props(default)]
+    pub spoke_label_renderer: Option<SpokeLabelRenderer>,
     /// Renders axis category labels around the perimeter when `true` (default `true`).
     #[props(default = true)]
     pub show_labels: bool,
@@ -54,9 +79,15 @@ pub struct RadarChartProps {
     /// Polygon fill opacity (default `0.25`).
     #[props(default = 0.25)]
     pub fill_opacity: f64,
-    /// Polygon stroke width in CSS pixels (default `2.0`).
-    #[props(default = 2.0)]
+    /// Optional per-series polygon fill opacity overrides `(series_key, opacity)`.
+    #[props(default)]
+    pub series_fill_opacities: Option<Vec<(String, f64)>>,
+    /// Polygon stroke width in CSS pixels (default `0.0`, no stroke).
+    #[props(default = 0.0)]
     pub stroke_width: f64,
+    /// Enables the dual-host CSS entry transition on the marks layer (default `true`).
+    #[props(default = true)]
+    pub animate: bool,
     /// Custom SVG elements rendered inside `<Svg>` below `<RadarSeries>`.
     #[props(default = VNode::empty())]
     pub below_marks: Element,
@@ -80,12 +111,22 @@ struct RadarChartBodyProps {
     grid_levels: usize,
     grid_shape: RadarGridShape,
     show_grid: bool,
+    show_rings: Option<bool>,
+    show_spokes: Option<bool>,
+    grid_fill: Option<String>,
+    grid_fill_opacity: Option<f64>,
+    custom_radii: Option<Vec<f64>>,
+    show_radius_axis: bool,
+    radius_axis_angle_deg: Option<f64>,
+    spoke_label_renderer: Option<SpokeLabelRenderer>,
     show_labels: bool,
     show_dots: bool,
     fill_opacity: f64,
+    series_fill_opacities: Option<Vec<(String, f64)>>,
     stroke_width: f64,
     below_marks: Element,
     above_marks: Element,
+    animate: bool,
     tooltip: Option<Element>,
 }
 
@@ -172,25 +213,44 @@ fn RadarChartBody(props: RadarChartBodyProps) -> Element {
         anchors,
     };
 
+    let eff_show_rings = props.show_rings.unwrap_or(props.show_grid);
+    let eff_show_spokes = props.show_spokes.unwrap_or(props.show_grid);
+    let mount_grid =
+        eff_show_rings || eff_show_spokes || props.show_labels || props.show_radius_axis;
+
     rsx! {
         Svg {
-            if props.show_grid {
+            if mount_grid {
                 RadarGrid {
                     levels: props.grid_levels,
                     shape: props.grid_shape,
                     cx: Some(cx),
                     cy: Some(cy),
                     max_radius: Some(max_radius),
+                    show_rings: eff_show_rings,
+                    show_spokes: eff_show_spokes,
                     show_labels: props.show_labels,
+                    grid_fill: props.grid_fill,
+                    grid_fill_opacity: props.grid_fill_opacity,
+                    custom_radii: props.custom_radii,
+                    show_radius_axis: props.show_radius_axis,
+                    radius_axis_angle_deg: props.radius_axis_angle_deg,
+                    spoke_label_renderer: props.spoke_label_renderer,
                 }
             }
             {props.below_marks}
+        }
+        Svg {
+            marks_overlay: true,
+            entry_animation: Some("reveal-radar"),
+            animate: props.animate,
             RadarSeries {
                 series_keys: series_opt,
                 cx: Some(cx),
                 cy: Some(cy),
                 max_radius: Some(max_radius),
                 fill_opacity: props.fill_opacity,
+                series_fill_opacities: props.series_fill_opacities,
                 stroke_width: props.stroke_width,
                 show_dots: props.show_dots,
             }
@@ -231,12 +291,22 @@ pub fn RadarChart(props: RadarChartProps) -> Element {
                 grid_levels: props.grid_levels,
                 grid_shape: props.grid_shape,
                 show_grid: props.show_grid,
+                show_rings: props.show_rings,
+                show_spokes: props.show_spokes,
+                grid_fill: props.grid_fill,
+                grid_fill_opacity: props.grid_fill_opacity,
+                custom_radii: props.custom_radii,
+                show_radius_axis: props.show_radius_axis,
+                radius_axis_angle_deg: props.radius_axis_angle_deg,
+                spoke_label_renderer: props.spoke_label_renderer,
                 show_labels: props.show_labels,
                 show_dots: props.show_dots,
                 fill_opacity: props.fill_opacity,
+                series_fill_opacities: props.series_fill_opacities,
                 stroke_width: props.stroke_width,
                 below_marks: props.below_marks,
                 above_marks: props.above_marks,
+                animate: props.animate,
                 tooltip: props.tooltip,
             }
         }

@@ -3,16 +3,16 @@
 //! `<KeyboardHitLayer>`, and optional `<TooltipAnchor>`.
 
 use chartcore::{
-    ChartConfig, ChartDatum, Padding, PieLayoutParams, PieSort, compute_pie_slices,
-    format_chart_number,
+    ChartConfig, ChartDatum, Padding, PieLayoutParams, PieSliceGeometry, PieSort,
+    compute_pie_slices, format_chart_number,
 };
 use dioxus::prelude::*;
 
 use crate::charts::{chart_class, dataset_from_prop, with_default_slot};
 use crate::context::{DEFAULT_INITIAL_DIMENSION, resolve_polar_dataset, use_chart};
 use crate::primitives::{
-    Chart, KeyboardHitLayer, KeyboardHitTarget, Pie, PointerHitSpec, PointerOverlay, Svg,
-    TooltipAnchor,
+    Chart, KeyboardHitLayer, KeyboardHitTarget, Pie, PieLabelPosition, PieLabelSource,
+    PieSecondaryRing, PointerHitSpec, PointerOverlay, Svg, TooltipAnchor,
 };
 
 /// Properties for the high-level [`PieChart`] component.
@@ -60,15 +60,48 @@ pub struct PieChartProps {
     /// Extra outer radius added to the active slice (default `0.0`).
     #[props(default = 0.0)]
     pub active_outer_radius_offset: f64,
-    /// Renders slice value labels at slice centroids when `true` (default `true`).
+    /// Optional controlled active slice index.
+    #[props(default)]
+    pub active_index: Option<usize>,
+    /// Optional detached outer halo ring `(inner_offset, outer_offset)` around the active slice.
+    #[props(default)]
+    pub active_ring_offsets: Option<(f64, f64)>,
+    /// Optional Blitz-safe dual-`currentColor` separator stroke width (`None` default).
+    #[props(default)]
+    pub stroke_width: Option<f64>,
+    /// Optional separator stroke CSS color when `stroke_width > 0.0`.
+    #[props(default, into)]
+    pub stroke_color: Option<String>,
+    /// Renders slice labels when `true` (default `true`).
     #[props(default = true)]
     pub show_labels: bool,
+    /// Placement strategy for slice labels (`Inside` or `Outside`).
+    #[props(default)]
+    pub label_position: PieLabelPosition,
+    /// Source text for slice labels (`Value`, `Category`, or `ConfigLabel`).
+    #[props(default)]
+    pub label_source: PieLabelSource,
+    /// Optional radial offset in CSS pixels for outside slice labels.
+    #[props(default)]
+    pub label_offset: Option<f64>,
+    /// Renders a connector line from slice outer edge to outside label when `true`.
+    #[props(default)]
+    pub show_label_line: bool,
+    /// Optional CSS color for slice labels.
+    #[props(default, into)]
+    pub label_color: Option<String>,
+    /// Optional secondary concentric rings rendered above the primary ring.
+    #[props(default)]
+    pub secondary_rings: Vec<PieSecondaryRing>,
     /// Custom SVG elements rendered inside `<Svg>` below `<Pie>`.
     #[props(default = VNode::empty())]
     pub below_marks: Element,
     /// Custom SVG elements rendered inside `<Svg>` above `<Pie>` (for example, `<CenterLabel>`).
     #[props(default = VNode::empty())]
     pub above_marks: Element,
+    /// Enables the dual-host CSS entry transition on the marks layer (default `true`).
+    #[props(default = true)]
+    pub animate: bool,
     /// Optional tooltip content rendered inside `<TooltipAnchor>`.
     #[props(default, into)]
     pub tooltip: Option<Element>,
@@ -91,9 +124,20 @@ struct PieChartBodyProps {
     end_angle: f64,
     sort: PieSort,
     active_outer_radius_offset: f64,
+    active_index: Option<usize>,
+    active_ring_offsets: Option<(f64, f64)>,
+    stroke_width: Option<f64>,
+    stroke_color: Option<String>,
     show_labels: bool,
+    label_position: PieLabelPosition,
+    label_source: PieLabelSource,
+    label_offset: Option<f64>,
+    show_label_line: bool,
+    label_color: Option<String>,
+    secondary_rings: Vec<PieSecondaryRing>,
     below_marks: Element,
     above_marks: Element,
+    animate: bool,
     tooltip: Option<Element>,
 }
 
@@ -109,13 +153,13 @@ fn PieChartBody(props: PieChartBodyProps) -> Element {
         (w.min(h) * 0.5 - 16.0).max(16.0)
     };
     let fallback_keys = ctx.series_keys();
-    let active_index = ctx.active_index();
+    let active_index = props.active_index.or_else(|| ctx.active_index());
 
-    let slices = {
+    let (primary_key, slices, secondary_computed) = {
         let dataset = ctx.dataset.read();
         let (polar_dataset, value_key) =
             resolve_polar_dataset(&dataset, props.value_key.as_deref(), &fallback_keys);
-        compute_pie_slices(
+        let primary = compute_pie_slices(
             &polar_dataset,
             &value_key,
             &PieLayoutParams {
@@ -131,32 +175,87 @@ fn PieChartBody(props: PieChartBodyProps) -> Element {
                 active_index,
                 active_outer_radius_offset: props.active_outer_radius_offset,
             },
-        )
+        );
+        let secondary: Vec<(String, Vec<PieSliceGeometry>)> = props
+            .secondary_rings
+            .iter()
+            .map(|ring| {
+                let ring_slices = compute_pie_slices(
+                    &dataset,
+                    &ring.value_key,
+                    &PieLayoutParams {
+                        cx,
+                        cy,
+                        inner_radius: ring.inner_radius.max(0.0),
+                        outer_radius: ring.outer_radius.max(0.0),
+                        start_angle_deg: ring.start_angle,
+                        end_angle_deg: ring.end_angle,
+                        pad_angle_deg: ring.pad_angle,
+                        corner_radius: ring.corner_radius,
+                        sort: props.sort,
+                        active_index,
+                        active_outer_radius_offset: 0.0,
+                    },
+                );
+                (ring.value_key.clone(), ring_slices)
+            })
+            .collect();
+        (value_key, primary, secondary)
     };
 
-    let kb_targets: Vec<KeyboardHitTarget> = slices
-        .iter()
-        .map(|s| {
-            let (ax, ay) = s.centroid;
-            KeyboardHitTarget {
-                datum_index: s.index,
-                series_key: None,
-                label: format!("{}: {}", s.label, format_chart_number(s.value)),
-                x: (ax - 12.0).max(0.0),
-                y: (ay - 12.0).max(0.0),
-                width: 24.0,
-                height: 24.0,
-                anchor_x: ax,
-                anchor_y: ay,
-            }
-        })
-        .collect();
+    let (hit_spec, kb_targets) = if secondary_computed.is_empty() {
+        let targets: Vec<KeyboardHitTarget> = slices
+            .iter()
+            .map(|s| {
+                let (ax, ay) = s.centroid;
+                KeyboardHitTarget {
+                    datum_index: s.index,
+                    series_key: None,
+                    label: format!("{}: {}", s.label, format_chart_number(s.value)),
+                    x: (ax - 12.0).max(0.0),
+                    y: (ay - 12.0).max(0.0),
+                    width: 24.0,
+                    height: 24.0,
+                    anchor_x: ax,
+                    anchor_y: ay,
+                }
+            })
+            .collect();
+        (PointerHitSpec::PolarPie { cx, cy, slices }, targets)
+    } else {
+        let mut rings: Vec<(String, Vec<PieSliceGeometry>)> =
+            Vec::with_capacity(1 + secondary_computed.len());
+        rings.push((primary_key, slices));
+        rings.extend(secondary_computed);
 
-    let hit_spec = PointerHitSpec::PolarPie { cx, cy, slices };
+        let mut targets = Vec::new();
+        for (ring_key, ring_slices) in &rings {
+            for s in ring_slices {
+                let (ax, ay) = s.centroid;
+                targets.push(KeyboardHitTarget {
+                    datum_index: s.index,
+                    series_key: Some(ring_key.clone()),
+                    label: format!("{}: {}", s.label, format_chart_number(s.value)),
+                    x: (ax - 12.0).max(0.0),
+                    y: (ay - 12.0).max(0.0),
+                    width: 24.0,
+                    height: 24.0,
+                    anchor_x: ax,
+                    anchor_y: ay,
+                });
+            }
+        }
+        (PointerHitSpec::PolarPieRings { cx, cy, rings }, targets)
+    };
 
     rsx! {
         Svg {
             {props.below_marks}
+        }
+        Svg {
+            marks_overlay: true,
+            entry_animation: Some("reveal-pie"),
+            animate: props.animate,
             Pie {
                 value_key: props.value_key,
                 cx: Some(cx),
@@ -164,12 +263,40 @@ fn PieChartBody(props: PieChartBodyProps) -> Element {
                 inner_radius: props.inner_radius,
                 outer_radius: Some(outer_radius),
                 active_outer_radius_offset: props.active_outer_radius_offset,
+                active_index: props.active_index,
+                active_ring_offsets: props.active_ring_offsets,
+                stroke_width: props.stroke_width,
+                stroke_color: props.stroke_color,
                 pad_angle_deg: props.pad_angle,
                 corner_radius: props.corner_radius,
                 start_angle_deg: props.start_angle,
                 end_angle_deg: props.end_angle,
                 sort: props.sort,
                 show_labels: props.show_labels,
+                label_position: props.label_position,
+                label_source: props.label_source,
+                label_offset: props.label_offset,
+                show_label_line: props.show_label_line,
+                label_color: props.label_color,
+            }
+            for (ring_idx, ring) in props.secondary_rings.iter().enumerate() {
+                Pie {
+                    key: "pie-secondary-ring-{ring_idx}",
+                    value_key: Some(ring.value_key.clone()),
+                    cx: Some(cx),
+                    cy: Some(cy),
+                    inner_radius: ring.inner_radius,
+                    outer_radius: Some(ring.outer_radius),
+                    active_index: props.active_index,
+                    stroke_width: ring.stroke_width,
+                    stroke_color: ring.stroke_color.clone(),
+                    pad_angle_deg: ring.pad_angle,
+                    corner_radius: ring.corner_radius,
+                    start_angle_deg: ring.start_angle,
+                    end_angle_deg: ring.end_angle,
+                    sort: props.sort,
+                    show_labels: false,
+                }
             }
             {props.above_marks}
         }
@@ -213,9 +340,20 @@ pub fn PieChart(props: PieChartProps) -> Element {
                 end_angle: props.end_angle,
                 sort: props.sort,
                 active_outer_radius_offset: props.active_outer_radius_offset,
+                active_index: props.active_index,
+                active_ring_offsets: props.active_ring_offsets,
+                stroke_width: props.stroke_width,
+                stroke_color: props.stroke_color,
                 show_labels: props.show_labels,
+                label_position: props.label_position,
+                label_source: props.label_source,
+                label_offset: props.label_offset,
+                show_label_line: props.show_label_line,
+                label_color: props.label_color,
+                secondary_rings: props.secondary_rings,
                 below_marks: props.below_marks,
                 above_marks: props.above_marks,
+                animate: props.animate,
                 tooltip: props.tooltip,
             }
         }

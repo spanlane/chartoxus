@@ -12,7 +12,7 @@ debug = false
 
 [package]
 name = "chartoxus"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/spanlane/chartoxus"
@@ -38,8 +38,8 @@ serde = ["chartcore/serde"]
 web = ["dioxus/web", "dioxus/launch"]
 
 [dependencies]
-chartcore = "0.1.1"
-dioxus = { version = "0.8.0-alpha.4", default-features = false, features = ["hooks", "html", "mounted", "signals", "macro"] }
+chartcore = "0.1.2"
+dioxus = { version = "0.8.0-alpha.4", default-features = false, features = ["hooks", "html", "mounted", "signals", "macro", "document"] }
 
 [dev-dependencies]
 dioxus-ssr = "0.8.0-alpha.4"

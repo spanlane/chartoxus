@@ -4,6 +4,11 @@
 //! Blitz Native), powered by `chartcore`.
 
 pub use chartcore;
+pub use chartcore::{
+    BarCornerMode, RadarRadiusTick, arc_outer_label_point, build_radial_label_arc_path,
+    compute_bars_with_corner_mode, compute_radar_layout_with_radii, compute_radar_radius_ticks,
+    resolve_pie_rings_hit,
+};
 
 pub mod charts;
 pub mod context;
@@ -18,11 +23,13 @@ pub use self::context::{
     use_chart,
 };
 pub use self::primitives::{
-    Arc, ArcProps, Area, AreaProps, Axis, AxisPlacement, AxisProps, AxisTickFormat, Bars,
-    BarsProps, CenterLabel, CenterLabelProps, Chart, ChartProps, Grid, GridProps, Highlight,
-    HighlightProps, KeyboardHitLayer, KeyboardHitLayerProps, KeyboardHitTarget, LabelItem, Labels,
-    LabelsProps, Pie, PieProps, PointerHitSpec, PointerOverlay, PointerOverlayProps, Points,
-    PointsProps, RadarGrid, RadarGridProps, RadarSeries, RadarSeriesProps, Rule, RuleProps,
-    SeriesLinearGradient, SeriesLinearGradientProps, Spline, SplineProps, Svg, SvgProps,
-    TooltipAnchor, TooltipAnchorProps, format_axis_tick,
+    Arc, ArcProps, Area, AreaProps, Axis, AxisCategoryFormat, AxisCategoryScale, AxisPlacement,
+    AxisProps, AxisTickFormat, BarLabelSource, Bars, BarsProps, CHARTOXUS_ANIMATION_CSS,
+    CenterLabel, CenterLabelProps, Chart, ChartProps, Grid, GridProps, Highlight, HighlightProps,
+    KeyboardHitLayer, KeyboardHitLayerProps, KeyboardHitTarget, LabelItem, Labels, LabelsProps,
+    Pie, PieLabelPosition, PieLabelSource, PieProps, PieSecondaryRing, PointerHitSpec,
+    PointerOverlay, PointerOverlayProps, Points, PointsProps, RadarGrid, RadarGridProps,
+    RadarSeries, RadarSeriesProps, Rule, RuleProps, SeriesLinearGradient,
+    SeriesLinearGradientProps, Spline, SplineProps, Svg, SvgProps, TooltipAnchor,
+    TooltipAnchorProps, format_axis_tick,
 };

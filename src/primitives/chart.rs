@@ -122,6 +122,8 @@ pub fn Chart(props: ChartProps) -> Element {
     let local_dataset = use_signal(|| init_ds);
     let local_canvas_size = use_signal(|| init_dim);
     let local_measured = use_signal(|| false);
+    let local_host_mounted = use_signal(|| false);
+    let local_layout_opts = use_hook(|| CopyValue::new((props.padding, props.show_x_axis, props.show_y_axis)));
     let local_padding = use_signal(|| init_padding);
     let local_layout = use_signal(|| init_layout);
     let local_orientation = use_signal(|| props.orientation);
@@ -131,6 +133,9 @@ pub fn Chart(props: ChartProps) -> Element {
     let local_value_ticks = use_signal(|| init_ticks);
     let local_interaction = use_signal(ChartInteractionState::new);
     let local_tooltip_cursor = use_signal(|| Option::<bool>::None);
+    let local_datum_anchors = use_signal(Vec::new);
+    let local_default_index = use_signal(|| Option::<usize>::None);
+    let local_escape_generation = use_signal(|| 0_u64);
     let local_plot_offset = use_signal(|| (0.0_f64, 0.0_f64));
     let local_container_handle = use_hook(|| CopyValue::new(None));
     let local_plot_handle = use_hook(|| CopyValue::new(None));
@@ -141,6 +146,8 @@ pub fn Chart(props: ChartProps) -> Element {
         dataset: local_dataset,
         canvas_size: local_canvas_size,
         measured: local_measured,
+        host_mounted: local_host_mounted,
+        layout_opts: local_layout_opts,
         padding: local_padding,
         layout: local_layout,
         orientation: local_orientation,
@@ -150,6 +157,9 @@ pub fn Chart(props: ChartProps) -> Element {
         value_ticks: local_value_ticks,
         interaction: local_interaction,
         tooltip_cursor: local_tooltip_cursor,
+        datum_anchors: local_datum_anchors,
+        default_index: local_default_index,
+        escape_generation: local_escape_generation,
         plot_offset: local_plot_offset,
         container_handle: local_container_handle,
         plot_handle: local_plot_handle,
@@ -157,6 +167,16 @@ pub fn Chart(props: ChartProps) -> Element {
 
     let adopted_outer = outer_ctx.is_some();
     let mut ctx = use_context_provider(|| outer_ctx.unwrap_or(local_ctx));
+
+    let desired_layout_opts = (props.padding, props.show_x_axis, props.show_y_axis);
+    if ctx
+        .layout_opts
+        .try_peek()
+        .ok()
+        .is_none_or(|cur| *cur != desired_layout_opts)
+    {
+        ctx.layout_opts.set(desired_layout_opts);
+    }
 
     let prop_id = props.id.clone();
     let prop_config = props.config.clone();
@@ -214,6 +234,15 @@ pub fn Chart(props: ChartProps) -> Element {
             }
             if *ctx.stack_mode.peek() != prop_stack_mode {
                 ctx.stack_mode.set(prop_stack_mode);
+            }
+            let next_layout_opts = (prop_padding, prop_show_x_axis, prop_show_y_axis);
+            if ctx
+                .layout_opts
+                .try_peek()
+                .ok()
+                .is_none_or(|cur| *cur != next_layout_opts)
+            {
+                ctx.layout_opts.set(next_layout_opts);
             }
 
             let active_cfg = ctx.config.read().clone();
@@ -280,6 +309,9 @@ pub fn Chart(props: ChartProps) -> Element {
             style: "{root_style}",
             onmounted: move |evt: MountedEvent| {
                 let mounted = evt.data();
+                if !ctx.host_mounted.try_peek().ok().is_some_and(|v| *v) {
+                    let _ = ctx.host_mounted.try_write().map(|mut slot| *slot = true);
+                }
                 ctx.plot_handle.set(Some(mounted.clone()));
                 ctx.measure_canvas(mounted);
                 ctx.sync_plot_offset();

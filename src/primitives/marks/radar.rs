@@ -1,7 +1,10 @@
 //! `<RadarGrid>` and `<RadarSeries>` SVG mark primitives powered by
 //! [`chartcore::compute_radar_layout`].
 
-use chartcore::{RadarGridShape, RadarLayoutParams, compute_radar_layout};
+use chartcore::{
+    RadarGridShape, RadarLayoutParams, compute_radar_layout, compute_radar_layout_with_radii,
+    compute_radar_radius_ticks, format_chart_number, sanitize_css_value,
+};
 use dioxus::prelude::*;
 
 use crate::context::use_chart;
@@ -15,6 +18,9 @@ use crate::primitives::marks::{
 fn default_radar_radius(w: f64, h: f64) -> f64 {
     (w.min(h) * 0.5 - 32.0).max(20.0)
 }
+
+/// Custom radar spoke label renderer `(spoke_index, label, x, y, text_anchor) -> Element`.
+pub type SpokeLabelRenderer = Callback<(usize, String, f64, f64, String), Element>;
 
 /// Properties for the [`RadarGrid`] SVG primitive.
 #[derive(Props, Clone, PartialEq)]
@@ -43,12 +49,33 @@ pub struct RadarGridProps {
     /// Angle in degrees for axis 0 (`0.0` = 12 o'clock, clockwise).
     #[props(default = 0.0)]
     pub start_angle_deg: f64,
+    /// Renders concentric grid rings when `true` (default `true`).
+    #[props(default = true)]
+    pub show_rings: bool,
     /// Renders radial spoke lines from center to perimeter when `true` (default `true`).
     #[props(default = true)]
     pub show_spokes: bool,
     /// Renders axis category labels around the perimeter when `true` (default `true`).
     #[props(default = true)]
     pub show_labels: bool,
+    /// Optional CSS fill color for the radar grid background ring.
+    #[props(default, into)]
+    pub grid_fill: Option<String>,
+    /// Optional fill opacity for `grid_fill` (defaults to `0.15`).
+    #[props(default)]
+    pub grid_fill_opacity: Option<f64>,
+    /// Optional explicit absolute CSS pixel radii for concentric grid rings.
+    #[props(default)]
+    pub custom_radii: Option<Vec<f64>>,
+    /// Renders radial value axis ticks along `radius_axis_angle_deg` when `true`.
+    #[props(default)]
+    pub show_radius_axis: bool,
+    /// Angle in degrees for radius axis ticks (`0.0` = 12 o'clock, defaults to `30.0`).
+    #[props(default)]
+    pub radius_axis_angle_deg: Option<f64>,
+    /// Optional custom spoke label renderer `(spoke_index, label, x, y, text_anchor) -> Element`.
+    #[props(default)]
+    pub spoke_label_renderer: Option<SpokeLabelRenderer>,
     /// Additional CSS classes appended to `"cx-radar-grid"`.
     #[props(default, into)]
     pub class: Option<String>,
@@ -83,11 +110,34 @@ pub fn RadarGrid(props: RadarGridProps) -> Element {
         start_angle_deg: props.start_angle_deg,
     };
 
-    let layout = compute_radar_layout(&dataset, &series_keys, &params);
+    let layout = compute_radar_layout_with_radii(
+        &dataset,
+        &series_keys,
+        &params,
+        props.custom_radii.as_deref(),
+    );
     let group_class = merge_class("cx-radar-grid", props.class.as_deref());
     let shape_attr = match props.shape {
         RadarGridShape::Polygon => "polygon",
         RadarGridShape::Circle => "circle",
+    };
+    let grid_fill_color = props.grid_fill.as_deref().and_then(sanitize_css_value);
+    let grid_fill_opacity = props
+        .grid_fill_opacity
+        .filter(|v| v.is_finite())
+        .map(|v| v.clamp(0.0, 1.0))
+        .unwrap_or(0.15);
+    let radius_ticks = if props.show_radius_axis {
+        compute_radar_radius_ticks(
+            layout.cx,
+            layout.cy,
+            layout.radius,
+            layout.max_value,
+            props.levels.max(1),
+            props.radius_axis_angle_deg.unwrap_or(30.0),
+        )
+    } else {
+        Vec::new()
     };
 
     rsx! {
@@ -95,17 +145,32 @@ pub fn RadarGrid(props: RadarGridProps) -> Element {
             "data-chart-radar-grid": "",
             "data-grid-shape": "{shape_attr}",
             class: "{group_class}",
-            for ring in layout.grid_rings.iter() {
-                path {
-                    key: "ring-{ring.level}",
-                    "data-chart-radar-ring": "",
-                    "data-level": "{ring.level}",
-                    class: "cx-radar-ring",
-                    d: "{ring.path}",
-                    fill: "none",
-                    style: "color: var(--border, #d1d5db);",
-                    stroke: "currentColor",
-                    stroke_width: "1",
+            if props.show_rings {
+                if let Some(ref fill_color) = grid_fill_color {
+                    if let Some(outer_ring) = layout.grid_rings.last() {
+                        path {
+                            "data-chart-radar-grid-fill": "",
+                            class: "cx-radar-grid-fill",
+                            d: "{outer_ring.path}",
+                            style: "color: {fill_color};",
+                            fill: "currentColor",
+                            fill_opacity: "{grid_fill_opacity}",
+                            stroke: "none",
+                        }
+                    }
+                }
+                for ring in layout.grid_rings.iter() {
+                    path {
+                        key: "ring-{ring.level}",
+                        "data-chart-radar-ring": "",
+                        "data-level": "{ring.level}",
+                        class: "cx-radar-ring",
+                        d: "{ring.path}",
+                        fill: "none",
+                        style: "color: var(--border, #d1d5db);",
+                        stroke: "currentColor",
+                        stroke_width: "1",
+                    }
                 }
             }
             if props.show_spokes {
@@ -125,6 +190,24 @@ pub fn RadarGrid(props: RadarGridProps) -> Element {
                     }
                 }
             }
+            if props.show_radius_axis {
+                for (tick_idx, tick) in radius_ticks.iter().enumerate() {
+                    text {
+                        key: "radar-radius-tick-{tick_idx}",
+                        "data-chart-radar-radius-tick": "",
+                        "data-index": "{tick_idx}",
+                        class: "cx-radar-radius-tick",
+                        x: "{tick.x:.2}",
+                        y: "{tick.y:.2}",
+                        text_anchor: "middle",
+                        dominant_baseline: "central",
+                        font_size: "10",
+                        style: "color: var(--muted-foreground, #6b7280);",
+                        fill: "currentColor",
+                        "{format_chart_number(tick.value)}"
+                    }
+                }
+            }
             if props.show_labels {
                 for spoke in layout.spokes.iter() {
                     {
@@ -137,20 +220,36 @@ pub fn RadarGrid(props: RadarGridProps) -> Element {
                         } else {
                             "end"
                         };
-                        rsx! {
-                            text {
-                                key: "radar-label-{spoke.index}",
-                                "data-chart-radar-label": "",
-                                "data-index": "{spoke.index}",
-                                class: "cx-radar-label",
-                                x: "{lx:.2}",
-                                y: "{ly:.2}",
-                                text_anchor: "{anchor}",
-                                dominant_baseline: "central",
-                                font_size: "11",
-                                style: "color: var(--muted-foreground, #6b7280);",
-                                fill: "currentColor",
-                                "{spoke.label}"
+                        if let Some(renderer) = props.spoke_label_renderer {
+                            let custom_el = renderer.call((
+                                spoke.index,
+                                spoke.label.clone(),
+                                lx,
+                                ly,
+                                anchor.to_owned(),
+                            ));
+                            rsx! {
+                                g {
+                                    key: "radar-label-{spoke.index}",
+                                    {custom_el}
+                                }
+                            }
+                        } else {
+                            rsx! {
+                                text {
+                                    key: "radar-label-{spoke.index}",
+                                    "data-chart-radar-label": "",
+                                    "data-index": "{spoke.index}",
+                                    class: "cx-radar-label",
+                                    x: "{lx:.2}",
+                                    y: "{ly:.2}",
+                                    text_anchor: "{anchor}",
+                                    dominant_baseline: "central",
+                                    font_size: "12",
+                                    style: "color: var(--muted-foreground, #6b7280);",
+                                    fill: "currentColor",
+                                    "{spoke.label}"
+                                }
                             }
                         }
                     }
@@ -184,8 +283,11 @@ pub struct RadarSeriesProps {
     /// Polygon fill opacity (default `0.35`).
     #[props(default = 0.35)]
     pub fill_opacity: f64,
-    /// Polygon stroke width in CSS pixels (default `2.0`).
-    #[props(default = 2.0)]
+    /// Optional per-series polygon fill opacity overrides `(series_key, opacity)`.
+    #[props(default)]
+    pub series_fill_opacities: Option<Vec<(String, f64)>>,
+    /// Polygon stroke width in CSS pixels (default `0.0`, no stroke).
+    #[props(default = 0.0)]
     pub stroke_width: f64,
     /// Renders dots at every series vertex when `true` (default `false`).
     #[props(default)]
@@ -193,8 +295,11 @@ pub struct RadarSeriesProps {
     /// Radius of vertex dots in CSS pixels (default `3.5`).
     #[props(default = 3.5)]
     pub dot_radius: f64,
-    /// Renders an active vertex halo at `ctx.active_index()` when `true` (default `true`).
+    /// Renders a single active vertex dot at `ctx.active_index()` when `true` (default `true`).
     #[props(default = true)]
+    pub show_active_dot: bool,
+    /// Renders a translucent outer halo ring around the active dot when `true` (default `false`).
+    #[props(default)]
     pub show_active_halo: bool,
     /// Opacity applied to non-active series when another series is focused (default `0.25`).
     #[props(default = DEFAULT_DIMMED_OPACITY)]
@@ -245,7 +350,7 @@ pub fn RadarSeries(props: RadarSeriesProps) -> Element {
     let stroke_width = if props.stroke_width.is_finite() && props.stroke_width >= 0.0 {
         props.stroke_width
     } else {
-        2.0
+        0.0
     };
     let dot_r = if props.dot_radius.is_finite() && props.dot_radius > 0.0 {
         props.dot_radius
@@ -271,6 +376,17 @@ pub fn RadarSeries(props: RadarSeriesProps) -> Element {
                         props.dimmed_opacity,
                     );
                     let dom_key = format!("radar-series-{series_idx}-{}", series.key);
+                    let series_fill_opacity = props
+                        .series_fill_opacities
+                        .as_deref()
+                        .and_then(|list| {
+                            list.iter()
+                                .find(|(k, _)| k == &series.key)
+                                .map(|(_, o)| *o)
+                        })
+                        .filter(|o| o.is_finite())
+                        .map(|o| o.clamp(0.0, 1.0))
+                        .unwrap_or(fill_opacity);
 
                     rsx! {
                         g {
@@ -287,9 +403,9 @@ pub fn RadarSeries(props: RadarSeriesProps) -> Element {
                                     class: "cx-radar-polygon",
                                     d: "{series.path}",
                                     fill: "currentColor",
-                                    fill_opacity: "{fill_opacity}",
-                                    stroke: "currentColor",
-                                    stroke_width: "{stroke_width}",
+                                    fill_opacity: "{series_fill_opacity}",
+                                    stroke: if stroke_width > 0.0 { "currentColor" } else { "none" },
+                                    stroke_width: if stroke_width > 0.0 { "{stroke_width}" },
                                     stroke_linejoin: "round",
                                 }
                             }
@@ -308,28 +424,43 @@ pub fn RadarSeries(props: RadarSeriesProps) -> Element {
                                     }
                                 }
                             }
-                            if props.show_active_halo {
+                            if props.show_active_dot || props.show_active_halo {
                                 if let Some(act_idx) = active_index {
                                     if let Some(&(ax, ay)) = series.points.get(act_idx) {
-                                        g {
-                                            "data-chart-active-halo": "",
-                                            "data-series": "{series.key}",
-                                            "data-index": "{act_idx}",
-                                            class: "cx-active-halo",
-                                            circle {
-                                                "data-chart-active-halo-ring": "",
-                                                cx: "{ax:.2}",
-                                                cy: "{ay:.2}",
-                                                r: "{halo_outer_r:.2}",
-                                                fill: "currentColor",
-                                                fill_opacity: "0.22",
+                                        if props.show_active_halo {
+                                            g {
+                                                "data-chart-active-halo": "",
+                                                "data-series": "{series.key}",
+                                                "data-index": "{act_idx}",
+                                                class: "cx-active-halo",
+                                                circle {
+                                                    "data-chart-active-halo-ring": "",
+                                                    cx: "{ax:.2}",
+                                                    cy: "{ay:.2}",
+                                                    r: "{halo_outer_r:.2}",
+                                                    fill: "currentColor",
+                                                    fill_opacity: "0.22",
+                                                }
+                                                circle {
+                                                    "data-chart-active-dot": "",
+                                                    cx: "{ax:.2}",
+                                                    cy: "{ay:.2}",
+                                                    r: "{halo_inner_r:.2}",
+                                                    fill: "currentColor",
+                                                    stroke: "none",
+                                                }
                                             }
+                                        } else {
                                             circle {
                                                 "data-chart-active-dot": "",
+                                                "data-series": "{series.key}",
+                                                "data-index": "{act_idx}",
+                                                class: "cx-active-dot",
                                                 cx: "{ax:.2}",
                                                 cy: "{ay:.2}",
                                                 r: "{halo_inner_r:.2}",
                                                 fill: "currentColor",
+                                                stroke: "none",
                                             }
                                         }
                                     }

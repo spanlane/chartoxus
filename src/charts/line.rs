@@ -2,7 +2,7 @@
 //! `<Axis>`, `<Rule>`, `<Spline>`, `<Highlight>`, `<PointerOverlay>`,
 //! `<KeyboardHitLayer>`, and optional `<TooltipAnchor>`.
 
-use chartcore::{ChartConfig, ChartDatum, CurveKind};
+use chartcore::{ChartConfig, ChartDatum, CurveKind, Padding};
 use dioxus::prelude::*;
 
 use crate::charts::{
@@ -11,8 +11,9 @@ use crate::charts::{
 };
 use crate::context::{DEFAULT_INITIAL_DIMENSION, use_chart};
 use crate::primitives::{
-    Axis, AxisPlacement, AxisTickFormat, Chart, Grid, Highlight, KeyboardHitLayer, PointerOverlay,
-    Rule, Spline, Svg, TooltipAnchor,
+    Axis, AxisCategoryFormat, AxisCategoryScale, AxisPlacement, AxisTickFormat, BarLabelSource,
+    Chart, Grid, Highlight, KeyboardHitLayer, PointerOverlay, Points, Rule, Spline, Svg,
+    TooltipAnchor,
 };
 
 /// Properties for the high-level [`LineChart`] component.
@@ -33,6 +34,9 @@ pub struct LineChartProps {
     /// Optional fallback `(width, height)` prior to first host measurement.
     #[props(default)]
     pub initial_dimension: Option<(f64, f64)>,
+    /// Optional explicit per-side padding around the inner plot area.
+    #[props(default)]
+    pub padding: Option<Padding>,
     /// When `true`, forces an isolated [`crate::ChartContext`] instead of adopting an ancestor.
     #[props(default)]
     pub standalone: bool,
@@ -53,6 +57,24 @@ pub struct LineChartProps {
     /// Radius of vertex dots in CSS pixels (default `3.5`).
     #[props(default = 3.5)]
     pub dot_radius: f64,
+    /// When `true`, uses per-datum `row.color` overrides for dot markers.
+    #[props(default)]
+    pub use_datum_colors_for_dots: bool,
+    /// Optional custom SVG dot renderer `(row_index, x, y, resolved_color) -> Element`.
+    #[props(default)]
+    pub dot_renderer: Option<Callback<(usize, f64, f64, String), Element>>,
+    /// Renders value or category labels above each vertex when `true` (default `false`).
+    #[props(default)]
+    pub show_labels: bool,
+    /// Source for vertex labels when `show_labels == true`.
+    #[props(default)]
+    pub label_source: BarLabelSource,
+    /// Optional vertical pixel offset above each vertex for its label.
+    #[props(default)]
+    pub label_offset: Option<f64>,
+    /// Optional custom label text formatter `Callback<String, String>`.
+    #[props(default)]
+    pub label_format: Option<Callback<String, String>>,
     /// Renders horizontal plot gridlines when `true` (default `true`).
     #[props(default = true)]
     pub show_grid: bool,
@@ -65,8 +87,8 @@ pub struct LineChartProps {
     /// Renders the left Y axis when `true` (default `true`).
     #[props(default = true)]
     pub show_y_axis: bool,
-    /// Minimum pixel gap between visible X-axis ticks (default `32.0`).
-    #[props(default = 32.0)]
+    /// Minimum pixel gap between visible X-axis ticks (default `5.0`).
+    #[props(default = 5.0)]
     pub min_tick_gap: f64,
     /// Renders an SVG hover/pin `<Highlight>` cursor line when `true` (default `true`).
     #[props(default = true)]
@@ -77,12 +99,21 @@ pub struct LineChartProps {
     /// Tick label formatting for the Y value axis.
     #[props(default)]
     pub y_tick_format: AxisTickFormat,
+    /// Optional target number of ticks on the Y value axis.
+    #[props(default)]
+    pub y_tick_count: Option<usize>,
+    /// Category label formatting for the bottom X axis.
+    #[props(default)]
+    pub x_category_format: AxisCategoryFormat,
     /// Custom SVG elements rendered inside `<Svg>` below `<Spline>`.
     #[props(default = VNode::empty())]
     pub below_marks: Element,
     /// Custom SVG elements rendered inside `<Svg>` above `<Spline>`.
     #[props(default = VNode::empty())]
     pub above_marks: Element,
+    /// Enables the dual-host CSS entry transition on the marks layer (default `true`).
+    #[props(default = true)]
+    pub animate: bool,
     /// Optional tooltip content rendered inside `<TooltipAnchor>`.
     #[props(default, into)]
     pub tooltip: Option<Element>,
@@ -100,6 +131,12 @@ struct LineChartBodyProps {
     curve: CurveKind,
     show_dots: bool,
     dot_radius: f64,
+    use_datum_colors_for_dots: bool,
+    dot_renderer: Option<Callback<(usize, f64, f64, String), Element>>,
+    show_labels: bool,
+    label_source: BarLabelSource,
+    label_offset: Option<f64>,
+    label_format: Option<Callback<String, String>>,
     show_grid: bool,
     grid_dashed: bool,
     show_x_axis: bool,
@@ -108,8 +145,11 @@ struct LineChartBodyProps {
     show_cursor: bool,
     stroke_width: f64,
     y_tick_format: AxisTickFormat,
+    y_tick_count: Option<usize>,
+    x_category_format: AxisCategoryFormat,
     below_marks: Element,
     above_marks: Element,
+    animate: bool,
     tooltip: Option<Element>,
 }
 
@@ -128,6 +168,10 @@ fn LineChartBody(props: LineChartBodyProps) -> Element {
     let (hit_spec, kb_targets) =
         build_cartesian_interaction(&ctx, &resolved_series, false, 0.2, 0.1);
 
+    let points_owns_dots = props.show_dots || props.dot_renderer.is_some();
+    let mount_points = points_owns_dots || props.show_labels;
+    let series_opt_pts = series_opt.clone();
+
     rsx! {
         Svg {
             if props.show_grid {
@@ -140,13 +184,16 @@ fn LineChartBody(props: LineChartBodyProps) -> Element {
             if props.show_x_axis {
                 Axis {
                     placement: AxisPlacement::Bottom,
-                    min_tick_spacing: props.min_tick_gap,
+                    category_format: props.x_category_format,
+                    category_scale: AxisCategoryScale::Point,
+                    min_tick_gap: Some(props.min_tick_gap),
                 }
             }
             if props.show_y_axis {
                 Axis {
                     placement: AxisPlacement::Left,
                     format: props.y_tick_format,
+                    tick_count: props.y_tick_count,
                 }
             }
             if crosses_zero {
@@ -154,14 +201,37 @@ fn LineChartBody(props: LineChartBodyProps) -> Element {
             }
             {props.below_marks}
             if effective_cursor {
-                Highlight { show_line: true, show_band: false }
+                Highlight {
+                    show_line: true,
+                    show_band: false,
+                    category_scale: AxisCategoryScale::Point,
+                }
             }
+        }
+        Svg {
+            marks_overlay: true,
+            entry_animation: Some("reveal-x"),
+            animate: props.animate,
             Spline {
                 series_keys: series_opt,
                 curve: props.curve,
                 stroke_width: props.stroke_width,
-                show_dots: props.show_dots,
+                show_dots: false,
+                show_active_dot: !points_owns_dots,
                 dot_radius: props.dot_radius,
+            }
+            if mount_points {
+                Points {
+                    series_keys: series_opt_pts,
+                    radius: props.dot_radius,
+                    show_dots: points_owns_dots,
+                    use_datum_colors: props.use_datum_colors_for_dots,
+                    dot_renderer: props.dot_renderer,
+                    show_labels: props.show_labels,
+                    label_source: props.label_source,
+                    label_offset: props.label_offset,
+                    label_format: props.label_format,
+                }
             }
             {props.above_marks}
         }
@@ -191,9 +261,11 @@ pub fn LineChart(props: LineChartProps) -> Element {
             id: props.id,
             standalone: props.standalone,
             initial_dimension,
+            padding: props.padding,
             reversed: props.reversed,
             show_x_axis: props.show_x_axis,
             show_y_axis: props.show_y_axis,
+            y_tick_count: props.y_tick_count.unwrap_or(5),
             class,
             attributes: with_default_slot(props.attributes, "chart-line"),
             LineChartBody {
@@ -201,6 +273,12 @@ pub fn LineChart(props: LineChartProps) -> Element {
                 curve,
                 show_dots: props.show_dots,
                 dot_radius: props.dot_radius,
+                use_datum_colors_for_dots: props.use_datum_colors_for_dots,
+                dot_renderer: props.dot_renderer,
+                show_labels: props.show_labels,
+                label_source: props.label_source,
+                label_offset: props.label_offset,
+                label_format: props.label_format,
                 show_grid: props.show_grid,
                 grid_dashed: props.grid_dashed,
                 show_x_axis: props.show_x_axis,
@@ -209,8 +287,11 @@ pub fn LineChart(props: LineChartProps) -> Element {
                 show_cursor: props.show_cursor,
                 stroke_width: props.stroke_width,
                 y_tick_format: props.y_tick_format,
+                y_tick_count: props.y_tick_count,
+                x_category_format: props.x_category_format,
                 below_marks: props.below_marks,
                 above_marks: props.above_marks,
+                animate: props.animate,
                 tooltip: props.tooltip,
             }
         }

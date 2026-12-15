@@ -216,6 +216,12 @@ pub struct ChartContext {
     pub canvas_size: Signal<(f64, f64)>,
     /// Whether the host box has been measured via `onmounted` or `onresize`.
     pub measured: Signal<bool>,
+    /// Whether the `<Chart>` root element has fired `onmounted` on a live host.
+    pub(crate) host_mounted: Signal<bool>,
+    /// Non-reactive snapshot of `(explicit_padding, show_x_axis, show_y_axis)`
+    /// used by [`Self::set_canvas_size`] to recompute `padding` and `layout`
+    /// synchronously in a single VDOM update.
+    pub(crate) layout_opts: CopyValue<(Option<Padding>, bool, bool)>,
     /// Active per-side padding around the inner plot area.
     pub padding: Signal<Padding>,
     /// Computed cartesian plot layout in CSS pixels.
@@ -237,6 +243,14 @@ pub struct ChartContext {
     /// requests cursor highlight, `Some(false)` suppresses it, `None` defers
     /// to the chart's own `show_cursor` prop).
     pub tooltip_cursor: Signal<Option<bool>>,
+    /// Per-datum pixel-space anchors published by [`PointerOverlay`](crate::primitives::PointerOverlay)
+    /// for `default_index` tooltips on Frame 1.
+    pub datum_anchors: Signal<Vec<Option<ActiveAnchor>>>,
+    /// Optional default datum index registered by a tooltip for Frame 1 display.
+    pub default_index: Signal<Option<usize>>,
+    /// Monotonic counter incremented when [`InteractionAction::Escape`] is dispatched
+    /// so `TooltipAnchor` can dismiss `default_index` even when no hover/pin was active.
+    pub(crate) escape_generation: Signal<u64>,
     /// Measured `(offset_x, offset_y)` of the inner plot root relative to an
     /// outer container (e.g., accounting for a top legend).
     pub plot_offset: Signal<(f64, f64)>,
@@ -252,6 +266,7 @@ impl ChartContext {
     ///
     /// Returns `true` if the interaction state changed.
     pub fn dispatch(&mut self, action: InteractionAction) -> bool {
+        let is_escape = matches!(action, InteractionAction::Escape);
         let current = self.interaction.peek().clone();
         let was_inactive = !current.has_active();
         let mut next = current;
@@ -262,6 +277,17 @@ impl ChartContext {
             if was_inactive && now_active {
                 self.sync_plot_offset();
             }
+        }
+        if is_escape {
+            let next_gen = self
+                .escape_generation
+                .try_peek()
+                .ok()
+                .map_or(1, |v| v.wrapping_add(1));
+            let _ = self
+                .escape_generation
+                .try_write()
+                .map(|mut slot| *slot = next_gen);
         }
         changed
     }
@@ -322,6 +348,14 @@ impl ChartContext {
     #[must_use]
     pub fn tooltip_cursor(&self) -> Option<bool> {
         *self.tooltip_cursor.read()
+    }
+
+    /// Registers or clears a consumer tooltip's default datum index for Frame 1 display.
+    pub fn set_default_index(&mut self, idx: Option<usize>) {
+        let current = self.default_index.try_peek().ok().map(|v| *v);
+        if current != Some(idx) {
+            let _ = self.default_index.try_write().map(|mut slot| *slot = idx);
+        }
     }
 
     /// Returns ordered series keys from [`Self::config`] when non-empty,
@@ -414,9 +448,22 @@ impl ChartContext {
         format!("cx-grad-{chart_id}-{clean_key}-{series_idx}")
     }
 
+    /// Returns `true` when live-host SVG/tooltip rendering should defer until
+    /// initial host measurement completes (`measured == true`).
+    ///
+    /// Headless `dioxus-ssr` unit tests (`!wasm32`, no `Document` context, and
+    /// `host_mounted == false`) return `false` so `<svg>` and default tooltips
+    /// render immediately.
+    #[must_use]
+    pub(crate) fn should_defer_live_render(&self, has_live_document: bool) -> bool {
+        !*self.measured.read()
+            && (cfg!(target_arch = "wasm32") || has_live_document || *self.host_mounted.read())
+    }
+
     /// Updates [`Self::canvas_size`] when `width` and `height` are finite,
     /// strictly positive, and differ from the current size by at least `0.5px`,
-    /// and marks [`Self::measured`] as `true`.
+    /// synchronously recomputes [`Self::padding`] and [`Self::layout`], and
+    /// marks [`Self::measured`] as `true`.
     pub fn set_canvas_size(&mut self, width: f64, height: f64) {
         if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
             return;
@@ -429,6 +476,47 @@ impl ChartContext {
                 .canvas_size
                 .try_write()
                 .map(|mut slot| *slot = (width, height));
+        }
+        if let (Ok(orient), Ok(ticks), Ok(ds), Ok(opts)) = (
+            self.orientation.try_peek(),
+            self.value_ticks.try_peek(),
+            self.dataset.try_peek(),
+            self.layout_opts.try_peek(),
+        ) {
+            let (explicit_padding, show_x_axis, show_y_axis) = *opts;
+            let labels: Vec<String> = ds.rows.iter().map(|r| r.label.clone()).collect();
+            let next_layout = compute_cartesian_layout(
+                (width, height),
+                *orient,
+                &ticks,
+                &labels,
+                show_x_axis,
+                show_y_axis,
+                explicit_padding,
+            );
+            let next_padding = next_layout.padding;
+            if self
+                .padding
+                .try_peek()
+                .ok()
+                .is_some_and(|cur| *cur != next_padding)
+            {
+                let _ = self
+                    .padding
+                    .try_write()
+                    .map(|mut slot| *slot = next_padding);
+            }
+            if self
+                .layout
+                .try_peek()
+                .ok()
+                .is_some_and(|cur| *cur != next_layout)
+            {
+                let _ = self
+                    .layout
+                    .try_write()
+                    .map(|mut slot| *slot = next_layout);
+            }
         }
         let is_measured = self.measured.try_peek().ok().is_some_and(|v| *v);
         if !is_measured {
@@ -530,6 +618,8 @@ pub fn provide_chart_context(
     let dataset_sig = use_signal(|| dataset);
     let canvas_size = use_signal(|| dim);
     let measured = use_signal(|| false);
+    let host_mounted = use_signal(|| false);
+    let layout_opts = use_hook(|| CopyValue::new((None, true, true)));
     let padding = use_signal(|| init_padding);
     let layout = use_signal(|| init_layout);
     let orientation = use_signal(|| BarOrientation::Vertical);
@@ -539,6 +629,9 @@ pub fn provide_chart_context(
     let value_ticks = use_signal(|| init_ticks);
     let interaction = use_signal(ChartInteractionState::new);
     let tooltip_cursor = use_signal(|| Option::<bool>::None);
+    let datum_anchors = use_signal(Vec::new);
+    let default_index = use_signal(|| Option::<usize>::None);
+    let escape_generation = use_signal(|| 0_u64);
     let plot_offset = use_signal(|| (0.0_f64, 0.0_f64));
     let container_handle = use_hook(|| CopyValue::new(None));
     let plot_handle = use_hook(|| CopyValue::new(None));
@@ -549,6 +642,8 @@ pub fn provide_chart_context(
         dataset: dataset_sig,
         canvas_size,
         measured,
+        host_mounted,
+        layout_opts,
         padding,
         layout,
         orientation,
@@ -558,6 +653,9 @@ pub fn provide_chart_context(
         value_ticks,
         interaction,
         tooltip_cursor,
+        datum_anchors,
+        default_index,
+        escape_generation,
         plot_offset,
         container_handle,
         plot_handle,

@@ -197,7 +197,7 @@ fn line_chart_natural_curve_with_active_cursor_and_tooltip() {
     assert!(html.contains("data-chart-splines"));
     assert!(html.contains("data-chart-spline-path"));
     assert!(html.contains("data-chart-highlight-line"));
-    assert!(html.contains("data-chart-active-halo"));
+    assert!(html.contains("data-chart-active-dot"));
     assert!(html.contains("data-chart-tooltip-anchor"));
     assert!(html.contains("Wed"));
     assert!(html.contains(" ms"));
@@ -570,5 +570,433 @@ fn reversed_cartesian_charts_reverse_x_scale_and_edge_clamp_anchors() {
             .matches(r#"text-anchor="start" dominant-baseline="auto">Jun</text>"#)
             .count(),
         2
+    );
+}
+
+#[test]
+fn track3_bar_line_pie_radar_radial_additive_contracts() {
+    use chartoxus::{
+        AxisCategoryFormat, BarCornerMode, BarLabelSource, PieLabelPosition, PieSecondaryRing,
+    };
+
+    // 1. BarChart: BarCornerMode::All, active_index dashed stroke, inside_label_source,
+    //    and cursor precedence (tooltip_cursor = Some(false) overrides show_cursor = true).
+    #[component]
+    fn BarTrack3App() -> Element {
+        let mut ctx = chartoxus::provide_chart_context(
+            ChartConfig::new().with_series("desktop", "Desktop", "#2563eb"),
+            ChartDataset::from_datums(vec![
+                ChartDatum::new("January").with_value("desktop", 120.0),
+                ChartDatum::new("February").with_value("desktop", 210.0),
+            ]),
+            Some("bar-t3".to_owned()),
+            (400.0, 220.0),
+        );
+        use_hook(move || {
+            ctx.set_tooltip_cursor(Some(false));
+            ctx.dispatch(InteractionAction::PointerHover {
+                index: 0,
+                series: Some("desktop".to_owned()),
+                anchor: Some(ActiveAnchor::new(120.0, 100.0)),
+            });
+        });
+
+        rsx! {
+            BarChart {
+                show_cursor: true,
+                corner_mode: BarCornerMode::All,
+                active_index: Some(1),
+                active_fill_opacity: Some(0.8),
+                active_stroke_width: Some(2.0),
+                active_stroke_dasharray: Some("4 4".to_owned()),
+                active_stroke_dashoffset: Some(4.0),
+                show_labels: true,
+                label_source: BarLabelSource::Value,
+                inside_label_source: Some(BarLabelSource::Category),
+                x_category_format: AxisCategoryFormat::Truncate(3),
+            }
+        }
+    }
+
+    let bar_html = render_settled(BarTrack3App);
+    assert!(
+        !bar_html.contains("data-chart-highlight-band"),
+        "BarChart must honor tooltip_cursor=Some(false) even when show_cursor=true; got: {bar_html}"
+    );
+    assert!(bar_html.contains("data-chart-bar-active-stroke"));
+    assert!(bar_html.contains(r#"stroke-dasharray="4 4""#));
+    assert!(bar_html.contains("data-chart-bar-inside-label"));
+    assert!(bar_html.contains(">Jan</text>"));
+
+    // 2. LineChart: mounts <Points> when show_dots / show_labels / dot_renderer is active,
+    //    without double-rendering <Spline> dots.
+    #[component]
+    fn LineTrack3App() -> Element {
+        let dot_renderer = Callback::new(|(idx, x, y, color): (usize, f64, f64, String)| {
+            rsx! {
+                g {
+                    "data-line-custom-dot": "{idx}",
+                    style: "color: {color};",
+                    circle { cx: "{x:.2}", cy: "{y:.2}", r: "4", fill: "currentColor" }
+                }
+            }
+        });
+        rsx! {
+            LineChart {
+                data: vec![
+                    ChartDatum::new("Jan").with_value("desktop", 100.0),
+                    ChartDatum::new("Feb").with_value("desktop", 180.0),
+                ],
+                config: Some(ChartConfig::new().with_series("desktop", "Desktop", "#10b981")),
+                id: "line-t3",
+                initial_dimension: Some((360.0, 200.0)),
+                show_dots: true,
+                dot_renderer: Some(dot_renderer),
+                show_labels: true,
+            }
+        }
+    }
+
+    let line_html = render_settled(LineTrack3App);
+    assert_eq!(line_html.matches("data-line-custom-dot=").count(), 2);
+    assert_eq!(line_html.matches("data-chart-point-label=").count(), 2);
+    assert_eq!(
+        line_html.matches("data-chart-dot=").count(),
+        0,
+        "Spline must not double-render dots when LineChart mounts Points"
+    );
+
+    // 3. PieChart: dual-currentColor stroke, secondary_rings, active_ring_offsets, CenterLabel::dy.
+    #[component]
+    fn PieTrack3App() -> Element {
+        rsx! {
+            PieChart {
+                data: vec![
+                    ChartDatum::new("Jan")
+                        .with_value("desktop", 100.0)
+                        .with_value("mobile", 80.0),
+                    ChartDatum::new("Feb")
+                        .with_value("desktop", 150.0)
+                        .with_value("mobile", 120.0),
+                ],
+                config: Some(
+                    ChartConfig::new()
+                        .with_series("desktop", "Desktop", "#2563eb")
+                        .with_series("mobile", "Mobile", "#10b981"),
+                ),
+                id: "pie-t3",
+                initial_dimension: Some((300.0, 300.0)),
+                value_key: "desktop",
+                inner_radius: 0.0,
+                outer_radius: 55.0,
+                stroke_width: Some(2.0),
+                active_index: Some(0),
+                active_ring_offsets: Some((6.0, 12.0)),
+                label_position: PieLabelPosition::Outside,
+                secondary_rings: vec![PieSecondaryRing {
+                    value_key: "mobile".to_owned(),
+                    inner_radius: 65.0,
+                    outer_radius: 90.0,
+                    stroke_width: Some(2.0),
+                    ..PieSecondaryRing::default()
+                }],
+                above_marks: rsx! { CenterLabel { title: "250", dy: Some(-8.0) } },
+            }
+        }
+    }
+
+    let pie_html = render_settled(PieTrack3App);
+    assert_eq!(pie_html.matches("data-chart-pie=").count(), 2);
+    assert_eq!(pie_html.matches("data-chart-pie-slice-stroke=").count(), 4);
+    assert_eq!(pie_html.matches("data-chart-pie-active-halo=").count(), 1);
+    // 2 rings x 2 datums = 4 distinct keyboard hit targets (no key collisions).
+    assert_eq!(pie_html.matches("data-chart-hit-target=").count(), 4);
+
+    // 4. RadarChart: show_grid=false still keeps perimeter labels; grid_fill + radius axis.
+    #[component]
+    fn RadarTrack3App() -> Element {
+        let data = vec![
+            ChartDatum::new("Jan").with_value("desktop", 120.0),
+            ChartDatum::new("Feb").with_value("desktop", 180.0),
+            ChartDatum::new("Mar").with_value("desktop", 150.0),
+        ];
+        let cfg = ChartConfig::new().with_series("desktop", "Desktop", "#2563eb");
+        rsx! {
+            div {
+                RadarChart {
+                    data: data.clone(),
+                    config: Some(cfg.clone()),
+                    id: "radar-no-grid",
+                    initial_dimension: Some((280.0, 280.0)),
+                    show_grid: false,
+                    show_labels: true,
+                }
+                RadarChart {
+                    data,
+                    config: Some(cfg),
+                    id: "radar-fill-radius",
+                    initial_dimension: Some((280.0, 280.0)),
+                    grid_fill: Some("#2563eb".to_owned()),
+                    grid_fill_opacity: Some(0.2),
+                    custom_radii: Some(vec![30.0, 60.0, 90.0]),
+                    show_radius_axis: true,
+                    radius_axis_angle_deg: Some(30.0),
+                }
+            }
+        }
+    }
+
+    let radar_html = render_settled(RadarTrack3App);
+    // Both radar charts render 3 perimeter labels = 6 total, even though first has show_grid=false.
+    assert_eq!(radar_html.matches("data-chart-radar-label=").count(), 6);
+    assert_eq!(radar_html.matches("data-chart-radar-grid-fill=").count(), 1);
+    assert_eq!(radar_html.matches("data-chart-radar-ring=").count(), 3);
+    assert!(radar_html.contains("data-chart-radar-radius-tick="));
+
+    // 5. RadialChart: show_grid + show_labels with <textPath href="#...">.
+    #[component]
+    fn RadialTrack3App() -> Element {
+        rsx! {
+            RadialChart {
+                data: vec![
+                    ChartDatum::new("Chrome").with_value("visitors", 275.0),
+                    ChartDatum::new("Safari").with_value("visitors", 200.0),
+                ],
+                config: Some(ChartConfig::new().with_series("visitors", "Visitors", "#2563eb")),
+                id: "radial-t3",
+                initial_dimension: Some((280.0, 280.0)),
+                value_key: "visitors",
+                corner_radius: Some(8.0),
+                ring_gap: Some(6.0),
+                stroke_width: Some(2.0),
+                show_grid: true,
+                show_labels: true,
+            }
+        }
+    }
+
+    let radial_html = render_settled(RadialTrack3App);
+    assert!(radial_html.contains("data-chart-radial-grid="));
+    assert!(radial_html.contains("data-chart-radial-label="));
+    assert!(radial_html.contains(r##"href="#cx-radial-label-radial-t3-0""##));
+    assert!(radial_html.contains("data-chart-arc-stroke="));
+}
+
+#[test]
+fn track3_5_polish_marks_layer_point_scale_active_dot_and_defaults() {
+    use chartoxus::CHARTOXUS_ANIMATION_CSS;
+
+    assert!(CHARTOXUS_ANIMATION_CSS.contains("@keyframes cx-reveal-x"));
+    assert!(CHARTOXUS_ANIMATION_CSS.contains("@keyframes cx-reveal-bar-x"));
+    assert!(CHARTOXUS_ANIMATION_CSS.contains("@keyframes cx-reveal-bar-y"));
+    assert!(CHARTOXUS_ANIMATION_CSS.contains("@keyframes cx-reveal-radar"));
+    assert!(CHARTOXUS_ANIMATION_CSS.contains("@keyframes cx-reveal-sweep"));
+    assert!(CHARTOXUS_ANIMATION_CSS.contains("cx-reveal-sweep 1500ms linear"));
+    assert!(CHARTOXUS_ANIMATION_CSS.contains("11.83%"));
+    assert!(CHARTOXUS_ANIMATION_CSS.contains("23.50%"));
+    assert!(CHARTOXUS_ANIMATION_CSS.contains("36.22%"));
+    assert!(CHARTOXUS_ANIMATION_CSS.contains("58.54%"));
+    assert!(CHARTOXUS_ANIMATION_CSS.contains("[data-chart-marks-layer]"));
+    assert!(CHARTOXUS_ANIMATION_CSS.contains("prefers-reduced-motion: reduce"));
+
+    #[component]
+    fn AreaAndRadarDefaultsApp() -> Element {
+        let data = vec![
+            ChartDatum::new("Jan").with_value("desktop", 180.0),
+            ChartDatum::new("Feb").with_value("desktop", 240.0),
+            ChartDatum::new("Mar").with_value("desktop", 210.0),
+        ];
+        let cfg = ChartConfig::new().with_series("desktop", "Desktop", "#3b82f6");
+        rsx! {
+            div {
+                AreaChart {
+                    data: data.clone(),
+                    config: Some(cfg.clone()),
+                    id: "t35-area",
+                    initial_dimension: Some((400.0, 220.0)),
+                }
+                BarChart {
+                    data: data.clone(),
+                    config: Some(cfg.clone()),
+                    id: "t35-bar-no-anim",
+                    initial_dimension: Some((400.0, 220.0)),
+                    animate: false,
+                }
+                RadarChart {
+                    data: data.clone(),
+                    config: Some(cfg.clone()),
+                    id: "t35-radar",
+                    initial_dimension: Some((260.0, 260.0)),
+                }
+                PieChart {
+                    data,
+                    config: Some(cfg),
+                    id: "t35-pie",
+                    initial_dimension: Some((260.0, 260.0)),
+                    value_key: "desktop",
+                }
+            }
+        }
+    }
+
+    let html = render_settled(AreaAndRadarDefaultsApp);
+    assert!(html.contains(r#"data-chart-marks-layer="""#));
+    assert!(html.contains(r#"data-chart-marks-svg="""#));
+    assert!(html.contains(r#"data-chart-entry="reveal-x""#));
+    assert!(html.contains(r#"data-chart-entry="reveal-bar-y""#));
+    assert!(html.contains(r#"data-chart-entry="reveal-radar""#));
+    assert!(html.contains(r#"data-chart-entry="reveal-pie""#));
+    assert!(html.contains(r#"data-chart-animate="true""#));
+    assert!(html.contains(r#"data-chart-animate="false""#));
+    // Grid default stroke_opacity = 0.5
+    assert!(html.contains(r#"stroke-opacity="0.5""#));
+    // AreaChart default stroke_width = 1.0
+    assert!(html.contains(r#"stroke-width="1""#));
+    // RadarChart default stroke_width = 0.0 -> stroke="none"
+    assert!(
+        html.contains(r#"class="cx-radar-polygon""#)
+            && html.contains(r#"stroke="none""#),
+        "RadarChart default polygon must emit stroke=\"none\""
+    );
+
+    // Verify AreaChart X-axis uses PointScale: first tick ("Jan") aligns to plot_x (48.00).
+    let has_point_jan = html
+        .split("<text ")
+        .any(|seg| seg.contains("data-chart-axis-label") && seg.contains(r#"x="48.00""#) && seg.contains(">Jan</text>"));
+    assert!(
+        has_point_jan,
+        "AreaChart X-axis must use PointScale so Jan aligns at plot_x=48.00; got:\n{html}"
+    );
+
+    // LineChart active-dot deduplication:
+    // Case A: show_dots=true -> exactly 1 active dot (owned by Points), 0 halo rings.
+    #[component]
+    fn LineDotsOwnedApp() -> Element {
+        let data = vec![
+            ChartDatum::new("Jan").with_value("desktop", 100.0),
+            ChartDatum::new("Feb").with_value("desktop", 200.0),
+        ];
+        let cfg = ChartConfig::new().with_series("desktop", "Desktop", "#3b82f6");
+        rsx! {
+            LineChart {
+                data,
+                config: Some(cfg),
+                id: "t35-line-dots",
+                initial_dimension: Some((360.0, 200.0)),
+                show_dots: true,
+                above_marks: rsx! { ActivateDatum { index: 0 } },
+            }
+        }
+    }
+
+    let line_dots_html = render_settled(LineDotsOwnedApp);
+    assert_eq!(
+        line_dots_html.matches("data-chart-active-dot=").count(),
+        1,
+        "LineChart with show_dots=true must emit exactly 1 active dot (no Spline+Points duplication)"
+    );
+    assert_eq!(
+        line_dots_html.matches("data-chart-active-halo-ring=").count(),
+        0,
+        "LineChart default must not emit outer halo ring"
+    );
+
+    // Case B: show_dots=false, show_labels=true -> Spline still emits 1 active dot.
+    #[component]
+    fn LineLabelsOnlyApp() -> Element {
+        let data = vec![
+            ChartDatum::new("Jan").with_value("desktop", 100.0),
+            ChartDatum::new("Feb").with_value("desktop", 200.0),
+        ];
+        let cfg = ChartConfig::new().with_series("desktop", "Desktop", "#3b82f6");
+        rsx! {
+            LineChart {
+                data,
+                config: Some(cfg),
+                id: "t35-line-labels",
+                initial_dimension: Some((360.0, 200.0)),
+                show_dots: false,
+                show_labels: true,
+                above_marks: rsx! { ActivateDatum { index: 1 } },
+            }
+        }
+    }
+
+    let line_labels_html = render_settled(LineLabelsOnlyApp);
+    assert_eq!(
+        line_labels_html.matches("data-chart-active-dot=").count(),
+        1,
+        "LineChart with show_dots=false and show_labels=true must still emit 1 active dot via Spline"
+    );
+    assert_eq!(line_labels_html.matches("data-chart-point-label=").count(), 2);
+}
+
+#[test]
+fn track3_6_edge_to_edge_min_tick_gap_and_ssr_immediate_svg() {
+    // 1. 91-day interactive AreaChart at 980px with min_tick_gap = 32.0 -> 13 non-overlapping ticks.
+    #[component]
+    fn NinetyOneDayAreaApp() -> Element {
+        let data: Vec<ChartDatum> = (0..91)
+            .map(|i| {
+                let month = match i / 30 {
+                    0 => "Apr",
+                    1 => "May",
+                    _ => "Jun",
+                };
+                let day = (i % 30) + 1;
+                ChartDatum::new(format!("{month} {day:02}")).with_value("desktop", 100.0 + i as f64)
+            })
+            .collect();
+        let cfg = ChartConfig::new().with_series("desktop", "Desktop", "#3b82f6");
+        rsx! {
+            AreaChart {
+                data,
+                config: Some(cfg),
+                id: "t36-91d",
+                initial_dimension: Some((980.0, 250.0)),
+                show_y_axis: false,
+                min_tick_gap: 32.0,
+            }
+        }
+    }
+
+    let html_91d = render_settled(NinetyOneDayAreaApp);
+    assert!(
+        html_91d.contains("<svg"),
+        "headless dioxus-ssr must render <svg> immediately without deferring"
+    );
+    let tick_count_91d = html_91d.matches("data-chart-axis-label=").count();
+    assert!(
+        (11..=13).contains(&tick_count_91d),
+        "91-day chart at 980px with min_tick_gap=32.0 must emit 11..=13 non-overlapping ticks, got {tick_count_91d}"
+    );
+
+    // 2. 6-month AreaChart at 260px with default min_tick_gap (5.0) -> all 6 months visible.
+    #[component]
+    fn SixMonthAreaApp() -> Element {
+        let months = ["January", "February", "March", "April", "May", "June"];
+        let data: Vec<ChartDatum> = months
+            .iter()
+            .enumerate()
+            .map(|(i, m)| ChartDatum::new(*m).with_value("desktop", 120.0 + (i as f64) * 30.0))
+            .collect();
+        let cfg = ChartConfig::new().with_series("desktop", "Desktop", "#3b82f6");
+        rsx! {
+            AreaChart {
+                data,
+                config: Some(cfg),
+                id: "t36-6m",
+                initial_dimension: Some((260.0, 200.0)),
+                show_y_axis: false,
+                x_category_format: chartoxus::AxisCategoryFormat::Truncate(3),
+            }
+        }
+    }
+
+    let html_6m = render_settled(SixMonthAreaApp);
+    let tick_count_6m = html_6m.matches("data-chart-axis-label=").count();
+    assert_eq!(
+        tick_count_6m, 6,
+        "6-month chart at 260px with default min_tick_gap=5.0 must emit all 6 months, got {tick_count_6m}"
     );
 }

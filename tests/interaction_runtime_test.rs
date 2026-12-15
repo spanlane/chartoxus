@@ -720,16 +720,15 @@ fn highlight_full_slot_step_width_and_css_overridable_attrs() {
         "Highlight band must use full-slot step width ({expected_w_attr}); got: {html}"
     );
     assert!(
-        html.contains(r#"fill="var(--muted, #f4f4f5)""#),
-        "Highlight band must use CSS-overridable presentation fill attribute; got: {html}"
+        html.contains(r#"style="color: var(--muted, #f4f4f5);""#)
+            && html.contains(r#"fill="currentColor""#)
+            && html.contains(r#"fill-opacity="0.5""#),
+        "Highlight band must use Blitz-safe currentColor fill with fill-opacity 0.5; got: {html}"
     );
     assert!(
-        !html.contains("fill-opacity"),
-        "Highlight band must not hardcode fill-opacity; got: {html}"
-    );
-    assert!(
-        html.contains(r#"stroke="var(--border, #e4e4e7)""#),
-        "Highlight line must use CSS-overridable presentation stroke attribute; got: {html}"
+        html.contains(r#"style="color: var(--border, #e4e4e7);""#)
+            && html.contains(r#"stroke="currentColor""#),
+        "Highlight line must use Blitz-safe currentColor stroke; got: {html}"
     );
     assert!(
         !html.contains("stroke-opacity"),
@@ -827,5 +826,251 @@ fn tooltip_cursor_registration_controls_bar_area_and_line_highlights() {
     assert!(
         !render_case("line", Some(false)).contains("data-chart-highlight-line"),
         "LineChart with tooltip_cursor=Some(false) must suppress highlight line"
+    );
+}
+
+/// `TooltipAnchor::default_index` renders visible on Frame 1 with `transition: none;`,
+/// dismisses on `Escape`, and suppresses when `interaction.suppressed` is `true`.
+#[test]
+fn tooltip_anchor_default_index_frame1_and_escape_dismiss() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    #[derive(Clone)]
+    struct CtxSlot(Rc<RefCell<Option<chartoxus::ChartContext>>>);
+    impl PartialEq for CtxSlot {
+        fn eq(&self, other: &Self) -> bool {
+            Rc::ptr_eq(&self.0, &other.0)
+        }
+    }
+
+    #[component]
+    fn DefaultTipApp(slot: CtxSlot) -> Element {
+        let ctx = provide_chart_context(
+            ChartConfig::new().with_series("desktop", "Desktop", "#3b82f6"),
+            sample_dataset(),
+            Some("default-tip".to_owned()),
+            (400.0, 240.0),
+        );
+        let slot_ref = slot.0.clone();
+        use_hook(move || {
+            *slot_ref.borrow_mut() = Some(ctx);
+        });
+
+        let spec = PointerHitSpec::CartesianBand {
+            centers: vec![80.0, 200.0, 320.0],
+            anchors: vec![(80.0, 100.0), (200.0, 60.0), (320.0, 90.0)],
+        };
+
+        rsx! {
+            Chart {
+                initial_dimension: (400.0, 240.0),
+                chartoxus::PointerOverlay { spec }
+                TooltipAnchor {
+                    default_index: Some(1),
+                    div { "data-default-body": "yes", "Default Frame 1" }
+                }
+            }
+        }
+    }
+
+    let slot = Rc::new(RefCell::new(None));
+    let mut vdom = VirtualDom::new_with_props(
+        DefaultTipApp,
+        DefaultTipAppProps {
+            slot: CtxSlot(slot.clone()),
+        },
+    );
+    vdom.rebuild_in_place();
+    vdom.render_immediate(&mut dioxus::core::NoOpMutations);
+    let html_frame1 = dioxus_ssr::render(&vdom);
+
+    assert!(
+        html_frame1.contains("visibility: visible;")
+            && html_frame1.contains("transition: none;")
+            && html_frame1.contains(r#"data-default-body="yes""#),
+        "TooltipAnchor with default_index must render visible with transition: none on Frame 1; got: {html_frame1}"
+    );
+
+    // Dispatch Escape -> default tooltip must dismiss even when no hover/pin was active.
+    {
+        let mut ctx = slot.borrow().expect("ctx captured");
+        ctx.dispatch(InteractionAction::Escape);
+    }
+    vdom.render_immediate(&mut dioxus::core::NoOpMutations);
+    let html_after_esc = dioxus_ssr::render(&vdom);
+    assert!(
+        html_after_esc.contains("visibility: hidden;")
+            && !html_after_esc.contains(r#"data-default-body="yes""#),
+        "Escape must dismiss default_index TooltipAnchor; got: {html_after_esc}"
+    );
+}
+
+/// `PointerHitSpec::PolarPieRings` resolves `(datum_index, Some(series_key), anchor)`
+/// with top-painted ring precedence and computes finite `datum_anchors`.
+#[test]
+fn polar_pie_rings_resolve_with_series_and_datum_anchors() {
+    use chartcore::{CartesianLayout, Padding, PieLayoutParams, PieSort, compute_pie_slices};
+
+    let ds = ChartDataset::from_datums(vec![
+        ChartDatum::new("Jan")
+            .with_value("desktop", 100.0)
+            .with_value("mobile", 80.0),
+        ChartDatum::new("Feb")
+            .with_value("desktop", 100.0)
+            .with_value("mobile", 120.0),
+    ]);
+
+    let inner = compute_pie_slices(
+        &ds,
+        "desktop",
+        &PieLayoutParams {
+            cx: 150.0,
+            cy: 150.0,
+            inner_radius: 0.0,
+            outer_radius: 50.0,
+            start_angle_deg: 0.0,
+            end_angle_deg: 360.0,
+            pad_angle_deg: 0.0,
+            corner_radius: 0.0,
+            sort: PieSort::None,
+            active_index: None,
+            active_outer_radius_offset: 0.0,
+        },
+    );
+    let outer = compute_pie_slices(
+        &ds,
+        "mobile",
+        &PieLayoutParams {
+            cx: 150.0,
+            cy: 150.0,
+            inner_radius: 60.0,
+            outer_radius: 90.0,
+            start_angle_deg: 0.0,
+            end_angle_deg: 360.0,
+            pad_angle_deg: 0.0,
+            corner_radius: 0.0,
+            sort: PieSort::None,
+            active_index: None,
+            active_outer_radius_offset: 0.0,
+        },
+    );
+
+    let spec = PointerHitSpec::PolarPieRings {
+        cx: 150.0,
+        cy: 150.0,
+        rings: vec![("desktop".to_owned(), inner), ("mobile".to_owned(), outer)],
+    };
+    let layout = CartesianLayout::new(300.0, 300.0, Padding::new(0.0, 0.0, 0.0, 0.0));
+
+    // Inner ring hit at 3 o'clock (r = 30 -> cx + 30 = 180, cy = 150) -> desktop, datum 0.
+    let inner_hit = spec
+        .resolve_with_series(180.0, 150.0, &layout)
+        .expect("inner ring hit");
+    assert_eq!(inner_hit.0, 0);
+    assert_eq!(inner_hit.1.as_deref(), Some("desktop"));
+
+    // Outer ring hit at 3 o'clock (r = 75 -> cx + 75 = 225, cy = 150) -> mobile, datum 0.
+    let outer_hit = spec
+        .resolve_with_series(225.0, 150.0, &layout)
+        .expect("outer ring hit");
+    assert_eq!(outer_hit.0, 0);
+    assert_eq!(outer_hit.1.as_deref(), Some("mobile"));
+
+    // Gap between rings (r = 55) -> None.
+    assert!(spec.resolve_with_series(205.0, 150.0, &layout).is_none());
+
+    // datum_anchors indexed by datum_index.
+    let anchors = spec.datum_anchors(&layout);
+    assert_eq!(anchors.len(), 2);
+    assert!(anchors[0].is_some() && anchors[1].is_some());
+}
+
+/// `<Highlight category_scale: AxisCategoryScale::Point>` aligns strictly to
+/// `PointScale::map_index` in both vertical and horizontal orientations without
+/// `BandScale` offset.
+#[test]
+fn highlight_point_scale_aligns_in_vertical_and_horizontal_orientations() {
+    use chartoxus::AxisCategoryScale;
+    use chartoxus::chartcore::BarOrientation;
+
+    #[component]
+    fn VerticalPointHighlightApp() -> Element {
+        let mut ctx = provide_chart_context(
+            ChartConfig::new().with_series("desktop", "Desktop", "#3b82f6"),
+            sample_dataset(),
+            Some("hl-point-v".to_owned()),
+            (400.0, 240.0),
+        );
+        use_hook(move || {
+            ctx.dispatch(InteractionAction::PointerHover {
+                index: 0,
+                series: Some("desktop".to_owned()),
+                anchor: None,
+            });
+        });
+        rsx! {
+            Chart {
+                initial_dimension: (400.0, 240.0),
+                Svg {
+                    Highlight {
+                        show_line: true,
+                        show_band: false,
+                        category_scale: AxisCategoryScale::Point,
+                    }
+                }
+            }
+        }
+    }
+
+    let mut vdom_v = VirtualDom::new(VerticalPointHighlightApp);
+    vdom_v.rebuild_in_place();
+    let html_v = dioxus_ssr::render(&vdom_v);
+    // Default padding left = 48.0 -> PointScale index 0 sits exactly at x = 48.00.
+    assert!(
+        html_v.contains("data-chart-highlight-line")
+            && html_v.contains(r#"x1="48.00""#)
+            && html_v.contains(r#"x2="48.00""#),
+        "Vertical Point Highlight index 0 must sit at plot_x=48.00; got: {html_v}"
+    );
+
+    #[component]
+    fn HorizontalPointHighlightApp() -> Element {
+        let mut ctx = provide_chart_context(
+            ChartConfig::new().with_series("desktop", "Desktop", "#3b82f6"),
+            sample_dataset(),
+            Some("hl-point-h".to_owned()),
+            (400.0, 240.0),
+        );
+        use_hook(move || {
+            ctx.dispatch(InteractionAction::PointerHover {
+                index: 0,
+                series: Some("desktop".to_owned()),
+                anchor: None,
+            });
+        });
+        rsx! {
+            Chart {
+                initial_dimension: (400.0, 240.0),
+                orientation: BarOrientation::Horizontal,
+                Svg {
+                    Highlight {
+                        show_line: true,
+                        show_band: false,
+                        category_scale: AxisCategoryScale::Point,
+                    }
+                }
+            }
+        }
+    }
+
+    let mut vdom_h = VirtualDom::new(HorizontalPointHighlightApp);
+    vdom_h.rebuild_in_place();
+    vdom_h.render_immediate(&mut dioxus::core::NoOpMutations);
+    let html_h = dioxus_ssr::render(&vdom_h);
+    // Default padding top = 12.0 -> PointScale index 0 sits exactly at y = 12.00.
+    assert!(
+        html_h.contains(r#"y1="12.00""#) && html_h.contains(r#"y2="12.00""#),
+        "Horizontal Point Highlight index 0 must sit at plot_y=12.00; got: {html_h}"
     );
 }

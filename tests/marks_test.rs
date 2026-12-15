@@ -517,3 +517,284 @@ fn radar_polygon_circle_series_and_labels() {
     assert_eq!(circle_html.matches("data-chart-radar-spoke=").count(), 0);
     assert_eq!(circle_html.matches("data-chart-radar-label=").count(), 0);
 }
+
+#[test]
+fn axis_category_format_points_custom_dot_pie_active_zorder_and_arc_stroke() {
+    use chartoxus::{
+        Axis, AxisCategoryFormat, AxisPlacement, BarLabelSource, PieLabelPosition, PieLabelSource,
+    };
+
+    #[component]
+    fn AxisFormatApp() -> Element {
+        let ds = ChartDataset::from_datums(vec![
+            ChartDatum::new("January")
+                .with_value("v", 10.0)
+                .with_meta("short", "J1"),
+            ChartDatum::new("February")
+                .with_value("v", 20.0)
+                .with_meta("short", "F2"),
+        ]);
+        let cfg = ChartConfig::new().with_series("january", "JanCfg", "#3b82f6");
+        rsx! {
+            div {
+                Chart {
+                    standalone: true,
+                    dataset: Some(ds.clone()),
+                    config: Some(cfg.clone()),
+                    initial_dimension: (320.0, 180.0),
+                    Svg {
+                        Axis {
+                            placement: AxisPlacement::Bottom,
+                            category_format: AxisCategoryFormat::Truncate(3),
+                        }
+                    }
+                }
+                Chart {
+                    standalone: true,
+                    dataset: Some(ds.clone()),
+                    config: Some(cfg.clone()),
+                    initial_dimension: (320.0, 180.0),
+                    Svg {
+                        Axis {
+                            placement: AxisPlacement::Bottom,
+                            category_format: AxisCategoryFormat::ConfigLabel,
+                        }
+                    }
+                }
+                Chart {
+                    standalone: true,
+                    dataset: Some(ds),
+                    config: Some(cfg),
+                    initial_dimension: (320.0, 180.0),
+                    Svg {
+                        Axis {
+                            placement: AxisPlacement::Bottom,
+                            category_format: AxisCategoryFormat::MetaKey("short".to_owned()),
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let axis_html = render_html(AxisFormatApp);
+    assert!(axis_html.contains(">Jan</text>"));
+    assert!(axis_html.contains(">Feb</text>"));
+    assert!(axis_html.contains(">JanCfg</text>"));
+    assert!(axis_html.contains(">J1</text>"));
+    assert!(axis_html.contains(">F2</text>"));
+
+    #[component]
+    fn PointsCustomApp() -> Element {
+        let ds = ChartDataset::from_datums(vec![
+            ChartDatum::new("A").with_value("v", 10.0).with_color("#ef4444"),
+            ChartDatum::new("B").with_value("v", 25.0).with_color("#10b981"),
+        ]);
+        let cfg = ChartConfig::new().with_series("v", "V", "#3b82f6");
+        let dot_renderer = Callback::new(|(idx, x, y, color): (usize, f64, f64, String)| {
+            rsx! {
+                g {
+                    "data-custom-dot": "{idx}",
+                    style: "color: {color};",
+                    circle { cx: "{x:.2}", cy: "{y:.2}", r: "5", fill: "currentColor" }
+                }
+            }
+        });
+        rsx! {
+            Chart {
+                dataset: Some(ds),
+                config: Some(cfg),
+                initial_dimension: (320.0, 180.0),
+                Svg {
+                    Points {
+                        use_datum_colors: true,
+                        dot_renderer: Some(dot_renderer),
+                        show_labels: true,
+                        label_source: BarLabelSource::Category,
+                        label_offset: Some(10.0),
+                    }
+                }
+            }
+        }
+    }
+
+    let pts_html = render_html(PointsCustomApp);
+    assert!(pts_html.contains(r#"data-custom-dot="0""#));
+    assert!(pts_html.contains(r#"data-custom-dot="1""#));
+    assert!(pts_html.contains(r#"data-chart-point-label="""#));
+    assert!(pts_html.contains(">A</text>"));
+    assert!(pts_html.contains(">B</text>"));
+
+    #[component]
+    fn PieZOrderAndArcApp() -> Element {
+        let ds = ChartDataset::from_datums(vec![
+            ChartDatum::new("Chrome").with_value("v", 100.0),
+            ChartDatum::new("Safari").with_value("v", 200.0),
+            ChartDatum::new("Firefox").with_value("v", 150.0),
+        ]);
+        let cfg = ChartConfig::new()
+            .with_series("chrome", "Chrome", "#2563eb")
+            .with_series("safari", "Safari", "#10b981")
+            .with_series("firefox", "Firefox", "#f59e0b");
+        rsx! {
+            Chart {
+                dataset: Some(ds),
+                config: Some(cfg),
+                initial_dimension: (300.0, 300.0),
+                Svg {
+                    Pie {
+                        value_key: "v",
+                        inner_radius: 40.0,
+                        outer_radius: Some(80.0),
+                        active_index: Some(0),
+                        active_outer_radius_offset: 8.0,
+                        active_ring_offsets: Some((12.0, 20.0)),
+                        stroke_width: Some(2.0),
+                        stroke_color: Some("#ffffff".to_owned()),
+                        show_labels: true,
+                        label_position: PieLabelPosition::Outside,
+                        label_source: PieLabelSource::Category,
+                        show_label_line: true,
+                    }
+                    Arc {
+                        inner_radius: 50.0,
+                        outer_radius: 70.0,
+                        show_track: true,
+                        track_inner_radius: Some(46.0),
+                        track_outer_radius: Some(74.0),
+                        stroke_width: Some(2.0),
+                        stroke_color: Some("#ffffff".to_owned()),
+                    }
+                }
+            }
+        }
+    }
+
+    let pie_html = render_html(PieZOrderAndArcApp);
+    // Active slice (index 0, Chrome) must be rendered AFTER non-active slices (Safari, Firefox).
+    let pos_safari = pie_html.find(r#"data-label="Safari""#).expect("Safari slice");
+    let pos_firefox = pie_html.find(r#"data-label="Firefox""#).expect("Firefox slice");
+    let pos_chrome = pie_html.find(r#"data-label="Chrome""#).expect("Chrome active slice");
+    assert!(
+        pos_chrome > pos_safari && pos_chrome > pos_firefox,
+        "Active pie slice must render last in DOM z-order"
+    );
+    assert_eq!(pie_html.matches("data-chart-pie-slice-stroke=").count(), 3);
+    assert_eq!(pie_html.matches("data-chart-pie-active-halo=").count(), 1);
+    assert_eq!(pie_html.matches("data-chart-pie-label-line=").count(), 3);
+    assert_eq!(pie_html.matches("data-chart-arc-stroke=").count(), 1);
+}
+
+#[test]
+fn track3_5_area_gradient_opacity_arc_track_radar_stroke_and_font_size_12() {
+    use chartoxus::{Axis, AxisPlacement, Rule};
+
+    #[component]
+    fn Track35MarksApp() -> Element {
+        let ds = ChartDataset::from_datums(vec![
+            ChartDatum::new("Jan").with_value("desktop", 100.0),
+            ChartDatum::new("Feb").with_value("desktop", 200.0),
+            ChartDatum::new("Mar").with_value("desktop", 150.0),
+        ]);
+        let cfg = ChartConfig::new().with_series("desktop", "Desktop", "#3b82f6");
+
+        rsx! {
+            div {
+                // 1. Area default gradient fill_opacity == 1.0 (no double-attenuation) & stroke_width == 1.0
+                Chart {
+                    standalone: true,
+                    dataset: Some(ds.clone()),
+                    config: Some(cfg.clone()),
+                    id: Some("t35-area-grad-default".to_owned()),
+                    initial_dimension: (360.0, 200.0),
+                    Svg {
+                        Axis { placement: AxisPlacement::Bottom }
+                        Rule { y: Some(150.0), label: Some("Mid".to_owned()) }
+                        Area { gradient: true }
+                    }
+                }
+                // 2. Area with explicit gradient_fill_opacity = Some(0.4)
+                Chart {
+                    standalone: true,
+                    dataset: Some(ds.clone()),
+                    config: Some(cfg.clone()),
+                    id: Some("t35-area-grad-custom".to_owned()),
+                    initial_dimension: (360.0, 200.0),
+                    Svg {
+                        Area {
+                            gradient: true,
+                            gradient_fill_opacity: Some(0.4),
+                        }
+                    }
+                }
+                // 3. Arc default track_opacity == 1.0 and NaN fallback == 1.0
+                Chart {
+                    standalone: true,
+                    dataset: Some(ds.clone()),
+                    config: Some(cfg.clone()),
+                    id: Some("t35-arc-track".to_owned()),
+                    initial_dimension: (240.0, 240.0),
+                    Svg {
+                        Arc { show_track: true }
+                        Arc { show_track: true, track_opacity: f64::NAN }
+                    }
+                }
+                // 4. RadarSeries default stroke_width == 0.0 and NaN fallback == 0.0 -> stroke="none"
+                Chart {
+                    standalone: true,
+                    dataset: Some(ds.clone()),
+                    config: Some(cfg.clone()),
+                    id: Some("t35-radar-stroke".to_owned()),
+                    initial_dimension: (260.0, 260.0),
+                    Svg {
+                        RadarGrid {}
+                        RadarSeries {}
+                        RadarSeries { stroke_width: f64::NAN }
+                        Labels {
+                            items: vec![LabelItem::new(100.0, 20.0, "Tag")],
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let html = render_html(Track35MarksApp);
+    // Area gradient default fill-opacity="1" and explicit gradient_fill_opacity="0.4"
+    assert!(
+        html.contains(r#"class="cx-area-fill""#) && html.contains(r#"fill-opacity="1""#),
+        "Area with gradient=true must default to fill-opacity=\"1\""
+    );
+    assert!(
+        html.contains(r#"fill-opacity="0.4""#),
+        "Area with gradient_fill_opacity=Some(0.4) must emit fill-opacity=\"0.4\""
+    );
+    assert!(
+        html.contains(r#"class="cx-area-stroke""#) && html.contains(r#"stroke-width="1""#),
+        "Area default stroke_width must be 1"
+    );
+    // Arc track_opacity default & NaN fallback == 1
+    let arc_tracks: Vec<&str> = html
+        .split("<path ")
+        .filter_map(|seg| seg.split('>').next())
+        .filter(|tag| tag.contains(r#"class="cx-arc-track""#))
+        .collect();
+    assert_eq!(arc_tracks.len(), 2);
+    assert!(
+        arc_tracks.iter().all(|tag| tag.contains(r#"fill-opacity="1""#)),
+        "Arc track default and NaN fallback must emit fill-opacity=\"1\"; got: {arc_tracks:?}"
+    );
+    // RadarSeries default & NaN fallback emit stroke="none"
+    assert_eq!(
+        html.matches(r#"class="cx-radar-polygon""#).count(),
+        2
+    );
+    assert!(
+        html.matches(r#"stroke="none""#).count() >= 2,
+        "RadarSeries default and NaN stroke_width must emit stroke=\"none\""
+    );
+    // SVG typography updated to font-size="12" / "12.0"
+    assert!(html.contains(r#"font-size="12""#));
+    assert!(html.contains(r#"font-size="12.0""#));
+    assert!(!html.contains(r#"font-size="11""#));
+}

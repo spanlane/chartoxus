@@ -42,8 +42,15 @@ pub struct AreaProps {
     /// Fill opacity used when `gradient == false` (default `0.4`).
     #[props(default = 0.4)]
     pub fill_opacity: f64,
-    /// Top-edge stroke width in CSS pixels (default `2.0`). Set `0.0` to hide stroke.
-    #[props(default = 2.0)]
+    /// Optional fill opacity override applied to gradient fills (`gradient == true`).
+    /// Defaults to `1.0` so gradient stop opacities are not double-attenuated.
+    #[props(default)]
+    pub gradient_fill_opacity: Option<f64>,
+    /// Optional per-series fill opacity overrides `(series_key, opacity)`.
+    #[props(default)]
+    pub series_fill_opacities: Option<Vec<(String, f64)>>,
+    /// Top-edge stroke width in CSS pixels (default `1.0`). Set `0.0` to hide stroke.
+    #[props(default = 1.0)]
     pub stroke_width: f64,
     /// Renders a dot marker at every defined top-edge vertex when `true` (default `false`).
     #[props(default)]
@@ -51,8 +58,11 @@ pub struct AreaProps {
     /// Radius of vertex dots in CSS pixels (default `3.5`).
     #[props(default = 3.5)]
     pub dot_radius: f64,
-    /// Renders a double-circle halo at `ctx.active_index()` when `true` (default `true`).
+    /// Renders a single active vertex dot at `ctx.active_index()` when `true` (default `true`).
     #[props(default = true)]
+    pub show_active_dot: bool,
+    /// Renders a translucent outer halo ring around the active dot when `true` (default `false`).
+    #[props(default)]
     pub show_active_halo: bool,
     /// When `true`, aligns category coordinates with `<Bars>` band centers.
     #[props(default)]
@@ -96,8 +106,12 @@ pub fn Area(props: AreaProps) -> Element {
     let stroke_width = if props.stroke_width.is_finite() && props.stroke_width >= 0.0 {
         props.stroke_width
     } else {
-        2.0
+        1.0
     };
+    let grad_fill_opacity = props
+        .gradient_fill_opacity
+        .filter(|o| o.is_finite())
+        .map(|o| o.clamp(0.0, 1.0));
     let dot_r = if props.dot_radius.is_finite() && props.dot_radius > 0.0 {
         props.dot_radius
     } else {
@@ -176,11 +190,22 @@ pub fn Area(props: AreaProps) -> Element {
                     } else {
                         "currentColor".to_owned()
                     };
-                    let area_fill_opacity = if props.gradient {
-                        "1".to_owned()
+                    let per_series_opacity = props
+                        .series_fill_opacities
+                        .as_deref()
+                        .and_then(|list| {
+                            list.iter()
+                                .find(|(k, _)| k == series_key)
+                                .map(|(_, o)| *o)
+                        })
+                        .filter(|o| o.is_finite())
+                        .map(|o| o.clamp(0.0, 1.0));
+                    let effective_fill_opacity = if props.gradient {
+                        per_series_opacity.or(grad_fill_opacity).unwrap_or(1.0)
                     } else {
-                        format!("{fill_opacity}")
+                        per_series_opacity.unwrap_or(fill_opacity)
                     };
+                    let area_fill_opacity = format!("{effective_fill_opacity}");
                     let dom_key = format!("area-{series_idx}-{series_key}");
 
                     rsx! {
@@ -232,29 +257,44 @@ pub fn Area(props: AreaProps) -> Element {
                                     }
                                 }
                             }
-                            if props.show_active_halo {
+                            if props.show_active_dot || props.show_active_halo {
                                 if let Some(act_idx) = active_index {
                                     if let Some(&(ax, ay)) = top_pts.get(act_idx) {
                                         if ax.is_finite() && ay.is_finite() {
-                                            g {
-                                                "data-chart-active-halo": "",
-                                                "data-series": "{series_key}",
-                                                "data-index": "{act_idx}",
-                                                class: "cx-active-halo",
-                                                circle {
-                                                    "data-chart-active-halo-ring": "",
-                                                    cx: "{ax:.2}",
-                                                    cy: "{ay:.2}",
-                                                    r: "{halo_outer_r:.2}",
-                                                    fill: "currentColor",
-                                                    fill_opacity: "0.22",
+                                            if props.show_active_halo {
+                                                g {
+                                                    "data-chart-active-halo": "",
+                                                    "data-series": "{series_key}",
+                                                    "data-index": "{act_idx}",
+                                                    class: "cx-active-halo",
+                                                    circle {
+                                                        "data-chart-active-halo-ring": "",
+                                                        cx: "{ax:.2}",
+                                                        cy: "{ay:.2}",
+                                                        r: "{halo_outer_r:.2}",
+                                                        fill: "currentColor",
+                                                        fill_opacity: "0.22",
+                                                    }
+                                                    circle {
+                                                        "data-chart-active-dot": "",
+                                                        cx: "{ax:.2}",
+                                                        cy: "{ay:.2}",
+                                                        r: "{halo_inner_r:.2}",
+                                                        fill: "currentColor",
+                                                        stroke: "none",
+                                                    }
                                                 }
+                                            } else {
                                                 circle {
                                                     "data-chart-active-dot": "",
+                                                    "data-series": "{series_key}",
+                                                    "data-index": "{act_idx}",
+                                                    class: "cx-active-dot",
                                                     cx: "{ax:.2}",
                                                     cy: "{ay:.2}",
                                                     r: "{halo_inner_r:.2}",
                                                     fill: "currentColor",
+                                                    stroke: "none",
                                                 }
                                             }
                                         }

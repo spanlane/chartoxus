@@ -7,7 +7,7 @@ autotests = false
 
 [dependencies]
 chartoxus = { path = "../.." }
-chartcore = { path = "../../../chartcore" }
+chartcore = "0.1.2"
 dioxus = { version = "0.8.0-alpha.4", default-features = false, features = ["hooks", "html", "mounted", "signals", "macro"] }
 blitz-dom = { git = "https://github.com/spanlane/blitz.git", tag = "spanlane-main-v0.3.13" }
 blitz-test-harness = { git = "https://github.com/spanlane/blitz.git", tag = "spanlane-main-v0.3.13" }

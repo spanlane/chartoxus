@@ -20,7 +20,7 @@ pub struct LabelItem {
     pub anchor: TextAnchor,
     /// Optional CSS color override; defaults to `"var(--foreground, #111827)"`.
     pub color: Option<String>,
-    /// Optional font size in CSS pixels (default `11.0`).
+    /// Optional font size in CSS pixels (default `12.0`).
     pub font_size: Option<f64>,
 }
 
@@ -66,8 +66,8 @@ pub struct LabelsProps {
     /// Positioned text labels to render.
     #[props(default)]
     pub items: Vec<LabelItem>,
-    /// Default font size in CSS pixels when an item leaves `font_size` unset (default `11.0`).
-    #[props(default = 11.0)]
+    /// Default font size in CSS pixels when an item leaves `font_size` unset (default `12.0`).
+    #[props(default = 12.0)]
     pub font_size: f64,
     /// Additional CSS classes appended to `"cx-labels"`.
     #[props(default, into)]
@@ -85,7 +85,7 @@ pub fn Labels(props: LabelsProps) -> Element {
     let default_fs = if props.font_size.is_finite() && props.font_size > 0.0 {
         props.font_size
     } else {
-        11.0
+        12.0
     };
     let group_class = merge_class("cx-labels", props.class.as_deref());
 
@@ -146,6 +146,9 @@ pub struct CenterLabelProps {
     /// Center Y coordinate in CSS pixels; defaults to `canvas_height * 0.5`.
     #[props(default)]
     pub cy: Option<f64>,
+    /// Optional vertical offset in CSS pixels applied to `cy`.
+    #[props(default)]
+    pub dy: Option<f64>,
     /// Font size of `title` in CSS pixels (default `24.0`).
     #[props(default = 24.0)]
     pub title_font_size: f64,
@@ -165,7 +168,8 @@ pub fn CenterLabel(props: CenterLabelProps) -> Element {
     let ctx = use_chart();
     let (w, h) = *ctx.canvas_size.read();
     let cx = props.cx.filter(|v| v.is_finite()).unwrap_or(w * 0.5);
-    let cy = props.cy.filter(|v| v.is_finite()).unwrap_or(h * 0.5);
+    let dy = props.dy.filter(|v| v.is_finite()).unwrap_or(0.0);
+    let cy = props.cy.filter(|v| v.is_finite()).unwrap_or(h * 0.5) + dy;
 
     let title_fs = if props.title_font_size.is_finite() && props.title_font_size > 0.0 {
         props.title_font_size

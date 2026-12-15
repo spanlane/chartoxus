@@ -14,9 +14,11 @@ pub mod radar;
 pub mod spline;
 
 pub use self::area::{Area, AreaProps};
-pub use self::bars::{Bars, BarsProps};
+pub use self::bars::{BarLabelSource, Bars, BarsProps};
 pub use self::labels::{CenterLabel, CenterLabelProps, LabelItem, Labels, LabelsProps};
-pub use self::pie::{Arc, ArcProps, Pie, PieProps};
+pub use self::pie::{
+    Arc, ArcProps, Pie, PieLabelPosition, PieLabelSource, PieProps, PieSecondaryRing,
+};
 pub use self::points::{Points, PointsProps};
 pub use self::radar::{RadarGrid, RadarGridProps, RadarSeries, RadarSeriesProps};
 pub use self::spline::{Spline, SplineProps};

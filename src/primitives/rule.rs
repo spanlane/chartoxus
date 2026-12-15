@@ -103,7 +103,7 @@ pub fn Rule(props: RuleProps) -> Element {
                         x: "{plot_x_end - 4.0:.2}",
                         y: "{y - 4.0:.2}",
                         fill: "currentColor",
-                        font_size: "11",
+                        font_size: "12",
                         text_anchor: "end",
                         "{text_label}"
                     }
@@ -127,7 +127,7 @@ pub fn Rule(props: RuleProps) -> Element {
                             x: "{x + 4.0:.2}",
                             y: "{plot_y + 12.0:.2}",
                             fill: "currentColor",
-                            font_size: "11",
+                            font_size: "12",
                             text_anchor: "start",
                             "{text_label}"
                         }

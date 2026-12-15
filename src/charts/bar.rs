@@ -2,7 +2,7 @@
 //! `<Axis>`, `<Rule>`, `<Bars>`, `<Highlight>`, `<PointerOverlay>`,
 //! `<KeyboardHitLayer>`, and optional `<TooltipAnchor>`.
 
-use chartcore::{BarOrientation, ChartConfig, ChartDatum, StackMode};
+use chartcore::{BarCornerMode, BarOrientation, ChartConfig, ChartDatum, Padding, StackMode};
 use dioxus::prelude::*;
 
 use crate::charts::{
@@ -11,8 +11,8 @@ use crate::charts::{
 };
 use crate::context::{DEFAULT_INITIAL_DIMENSION, use_chart};
 use crate::primitives::{
-    Axis, AxisPlacement, AxisTickFormat, Bars, Chart, Grid, Highlight, KeyboardHitLayer,
-    PointerOverlay, Rule, Svg, TooltipAnchor,
+    Axis, AxisCategoryFormat, AxisPlacement, AxisTickFormat, BarLabelSource, Bars, Chart, Grid,
+    Highlight, KeyboardHitLayer, PointerOverlay, Rule, Svg, TooltipAnchor,
 };
 
 /// Properties for the high-level [`BarChart`] component.
@@ -33,6 +33,9 @@ pub struct BarChartProps {
     /// Optional fallback `(width, height)` prior to first host measurement.
     #[props(default)]
     pub initial_dimension: Option<(f64, f64)>,
+    /// Optional explicit per-side padding around the inner plot area.
+    #[props(default)]
+    pub padding: Option<Padding>,
     /// When `true`, forces an isolated [`crate::ChartContext`] instead of adopting an ancestor.
     #[props(default)]
     pub standalone: bool,
@@ -52,6 +55,24 @@ pub struct BarChartProps {
     /// Outer-edge corner radius in CSS pixels (default `4.0`).
     #[props(default = 4.0)]
     pub bar_radius: f64,
+    /// Strategy controlling which corners of each bar receive `bar_radius`.
+    #[props(default)]
+    pub corner_mode: BarCornerMode,
+    /// Optional controlled active bar row index.
+    #[props(default)]
+    pub active_index: Option<usize>,
+    /// Optional fill opacity applied to the active bar.
+    #[props(default)]
+    pub active_fill_opacity: Option<f64>,
+    /// Optional stroke width applied to the active bar.
+    #[props(default)]
+    pub active_stroke_width: Option<f64>,
+    /// Optional SVG `stroke-dasharray` applied to the active bar's stroke.
+    #[props(default, into)]
+    pub active_stroke_dasharray: Option<String>,
+    /// Optional SVG `stroke-dashoffset` applied to the active bar's stroke.
+    #[props(default)]
+    pub active_stroke_dashoffset: Option<f64>,
     /// Category band inner padding ratio (default `0.25`).
     #[props(default = 0.25)]
     pub band_padding: f64,
@@ -76,21 +97,45 @@ pub struct BarChartProps {
     /// Renders an SVG hover/pin `<Highlight>` band when `true` (default `false`).
     #[props(default)]
     pub show_cursor: bool,
-    /// Renders numeric value labels next to each bar when `true` (default `false`).
+    /// Renders numeric or category labels next to each bar when `true` (default `false`).
     #[props(default)]
     pub show_labels: bool,
-    /// Minimum pixel gap between visible horizontal axis ticks (default `32.0`).
-    #[props(default = 32.0)]
+    /// Source for outer bar labels when `show_labels == true`.
+    #[props(default)]
+    pub label_source: BarLabelSource,
+    /// Optional pixel offset between a bar's outer edge and its label (defaults to `6.0`).
+    #[props(default)]
+    pub label_offset: Option<f64>,
+    /// Optional source for an additional label rendered inside each bar.
+    #[props(default)]
+    pub inside_label_source: Option<BarLabelSource>,
+    /// Optional CSS color for inside bar labels.
+    #[props(default, into)]
+    pub inside_label_color: Option<String>,
+    /// Minimum pixel gap between visible horizontal axis ticks (default `5.0`).
+    #[props(default = 5.0)]
     pub min_tick_gap: f64,
     /// Tick label formatting for the numeric value axis.
     #[props(default)]
     pub y_tick_format: AxisTickFormat,
+    /// Optional target number of ticks on the numeric value axis.
+    #[props(default)]
+    pub y_tick_count: Option<usize>,
+    /// Category label formatting for the bottom X axis.
+    #[props(default)]
+    pub x_category_format: AxisCategoryFormat,
+    /// Category label formatting for the left Y axis.
+    #[props(default)]
+    pub y_category_format: AxisCategoryFormat,
     /// Custom SVG elements rendered inside `<Svg>` below `<Bars>`.
     #[props(default = VNode::empty())]
     pub below_marks: Element,
     /// Custom SVG elements rendered inside `<Svg>` above `<Bars>`.
     #[props(default = VNode::empty())]
     pub above_marks: Element,
+    /// Enables the dual-host CSS entry transition on the marks layer (default `true`).
+    #[props(default = true)]
+    pub animate: bool,
     /// Optional tooltip content rendered inside `<TooltipAnchor>`.
     #[props(default, into)]
     pub tooltip: Option<Element>,
@@ -108,6 +153,12 @@ struct BarChartBodyProps {
     orientation: BarOrientation,
     stack_mode: StackMode,
     bar_radius: f64,
+    corner_mode: BarCornerMode,
+    active_index: Option<usize>,
+    active_fill_opacity: Option<f64>,
+    active_stroke_width: Option<f64>,
+    active_stroke_dasharray: Option<String>,
+    active_stroke_dashoffset: Option<f64>,
     band_padding: f64,
     group_padding: f64,
     show_grid: bool,
@@ -117,10 +168,18 @@ struct BarChartBodyProps {
     show_zero_rule: bool,
     show_cursor: bool,
     show_labels: bool,
+    label_source: BarLabelSource,
+    label_offset: Option<f64>,
+    inside_label_source: Option<BarLabelSource>,
+    inside_label_color: Option<String>,
     min_tick_gap: f64,
     y_tick_format: AxisTickFormat,
+    y_tick_count: Option<usize>,
+    x_category_format: AxisCategoryFormat,
+    y_category_format: AxisCategoryFormat,
     below_marks: Element,
     above_marks: Element,
+    animate: bool,
     tooltip: Option<Element>,
 }
 
@@ -135,10 +194,7 @@ fn BarChartBody(props: BarChartBodyProps) -> Element {
     let domain = *ctx.value_domain.read();
     let crosses_zero = domain.0 < 0.0 && domain.1 > 0.0;
     let is_horizontal = props.orientation == BarOrientation::Horizontal;
-    let effective_cursor = match ctx.tooltip_cursor() {
-        Some(c) => props.show_cursor || c,
-        None => props.show_cursor,
-    };
+    let effective_cursor = ctx.tooltip_cursor().unwrap_or(props.show_cursor);
     let dash = grid_dasharray(props.grid_dashed);
     let (hit_spec, kb_targets) = build_cartesian_interaction(
         &ctx,
@@ -161,13 +217,18 @@ fn BarChartBody(props: BarChartBodyProps) -> Element {
                 Axis {
                     placement: AxisPlacement::Bottom,
                     format: if is_horizontal { props.y_tick_format.clone() } else { AxisTickFormat::Number },
-                    min_tick_spacing: props.min_tick_gap,
+                    category_format: props.x_category_format,
+                    tick_margin: 10.0,
+                    tick_count: if is_horizontal { props.y_tick_count } else { None },
+                    min_tick_gap: Some(props.min_tick_gap),
                 }
             }
             if props.show_y_axis {
                 Axis {
                     placement: AxisPlacement::Left,
                     format: if !is_horizontal { props.y_tick_format.clone() } else { AxisTickFormat::Number },
+                    category_format: props.y_category_format,
+                    tick_count: if !is_horizontal { props.y_tick_count } else { None },
                 }
             }
             if props.show_zero_rule && crosses_zero {
@@ -181,16 +242,31 @@ fn BarChartBody(props: BarChartBodyProps) -> Element {
             if effective_cursor {
                 Highlight { show_line: false, show_band: true }
             }
+        }
+        Svg {
+            marks_overlay: true,
+            entry_animation: Some(if is_horizontal { "reveal-bar-x" } else { "reveal-bar-y" }),
+            animate: props.animate,
             Bars {
                 series_keys: series_opt,
                 orientation: Some(props.orientation),
                 stack_mode: Some(props.stack_mode),
                 corner_radius: props.bar_radius,
+                corner_mode: props.corner_mode,
+                active_index: props.active_index,
+                active_fill_opacity: props.active_fill_opacity,
+                active_stroke_width: props.active_stroke_width,
+                active_stroke_dasharray: props.active_stroke_dasharray,
+                active_stroke_dashoffset: props.active_stroke_dashoffset,
                 padding_inner: props.band_padding,
                 padding_outer: 0.1,
                 group_padding: props.group_padding,
                 show_labels: props.show_labels,
+                label_source: props.label_source,
                 label_format: props.y_tick_format,
+                label_offset: props.label_offset.unwrap_or(6.0),
+                inside_label_source: props.inside_label_source,
+                inside_label_color: props.inside_label_color,
             }
             {props.above_marks}
         }
@@ -220,11 +296,13 @@ pub fn BarChart(props: BarChartProps) -> Element {
             id: props.id,
             standalone: props.standalone,
             initial_dimension,
+            padding: props.padding,
             orientation: props.orientation,
             reversed: props.reversed,
             stack_mode,
             show_x_axis: props.show_x_axis,
             show_y_axis: props.show_y_axis,
+            y_tick_count: props.y_tick_count.unwrap_or(5),
             class,
             attributes: with_default_slot(props.attributes, "chart-bar"),
             BarChartBody {
@@ -232,6 +310,12 @@ pub fn BarChart(props: BarChartProps) -> Element {
                 orientation: props.orientation,
                 stack_mode,
                 bar_radius: props.bar_radius,
+                corner_mode: props.corner_mode,
+                active_index: props.active_index,
+                active_fill_opacity: props.active_fill_opacity,
+                active_stroke_width: props.active_stroke_width,
+                active_stroke_dasharray: props.active_stroke_dasharray,
+                active_stroke_dashoffset: props.active_stroke_dashoffset,
                 band_padding: props.band_padding,
                 group_padding: props.group_padding,
                 show_grid: props.show_grid,
@@ -241,10 +325,18 @@ pub fn BarChart(props: BarChartProps) -> Element {
                 show_zero_rule: props.show_zero_rule,
                 show_cursor: props.show_cursor,
                 show_labels: props.show_labels,
+                label_source: props.label_source,
+                label_offset: props.label_offset,
+                inside_label_source: props.inside_label_source,
+                inside_label_color: props.inside_label_color,
                 min_tick_gap: props.min_tick_gap,
                 y_tick_format: props.y_tick_format,
+                y_tick_count: props.y_tick_count,
+                x_category_format: props.x_category_format,
+                y_category_format: props.y_category_format,
                 below_marks: props.below_marks,
                 above_marks: props.above_marks,
+                animate: props.animate,
                 tooltip: props.tooltip,
             }
         }

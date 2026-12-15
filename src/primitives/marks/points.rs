@@ -1,8 +1,10 @@
 //! `<Points>` standalone SVG point marker primitive.
 
+use chartcore::format_chart_number;
 use dioxus::prelude::*;
 
 use crate::context::use_chart;
+use crate::primitives::marks::bars::BarLabelSource;
 use crate::primitives::marks::{
     DEFAULT_BAND_PADDING_INNER, DEFAULT_BAND_PADDING_OUTER, DEFAULT_DIMMED_OPACITY,
     cartesian_point, merge_class, resolve_category_coord, resolve_mark_color,
@@ -21,8 +23,32 @@ pub struct PointsProps {
     /// When `true`, aligns category coordinates with `<Bars>` band centers.
     #[props(default)]
     pub band_aligned: bool,
-    /// Renders a double-circle halo at `ctx.active_index()` when `true` (default `true`).
+    /// Renders dot markers at each defined vertex when `true` (default `true`).
     #[props(default = true)]
+    pub show_dots: bool,
+    /// When `true`, uses per-datum `row.color` overrides even for multi-series datasets.
+    #[props(default)]
+    pub use_datum_colors: bool,
+    /// Optional custom SVG dot renderer `(row_index, x, y, resolved_color) -> Element`.
+    #[props(default)]
+    pub dot_renderer: Option<Callback<(usize, f64, f64, String), Element>>,
+    /// Renders value or category labels above each point when `true` (default `false`).
+    #[props(default)]
+    pub show_labels: bool,
+    /// Source for point labels when `show_labels == true` (default `Value`).
+    #[props(default)]
+    pub label_source: BarLabelSource,
+    /// Optional vertical pixel offset above each point for its label (defaults to `12.0`).
+    #[props(default)]
+    pub label_offset: Option<f64>,
+    /// Optional custom label text formatter `Callback<String, String>`.
+    #[props(default)]
+    pub label_format: Option<Callback<String, String>>,
+    /// Highlights the active vertex dot at `ctx.active_index()` when `true` (default `true`).
+    #[props(default = true)]
+    pub show_active_dot: bool,
+    /// Renders a translucent outer halo ring at `ctx.active_index()` when `true` (default `false`).
+    #[props(default)]
     pub show_active_halo: bool,
     /// Opacity applied to non-active series when another series is focused (default `0.25`).
     #[props(default = DEFAULT_DIMMED_OPACITY)]
@@ -59,6 +85,10 @@ pub fn Points(props: PointsProps) -> Element {
     };
     let halo_outer_r = radius + 4.0;
     let halo_inner_r = radius + 1.0;
+    let label_offset = props
+        .label_offset
+        .filter(|v| v.is_finite())
+        .unwrap_or(12.0);
 
     let group_class = merge_class("cx-points", props.class.as_deref());
 
@@ -97,11 +127,12 @@ pub fn Points(props: PointsProps) -> Element {
                                             &value_scale,
                                         ) {
                                             {
-                                                let override_color = if single_series {
-                                                    row.color.as_deref()
-                                                } else {
-                                                    None
-                                                };
+                                                let override_color =
+                                                    if props.use_datum_colors || single_series {
+                                                        row.color.as_deref()
+                                                    } else {
+                                                        None
+                                                    };
                                                 let color = resolve_mark_color(
                                                     series_key,
                                                     series_idx,
@@ -109,6 +140,47 @@ pub fn Points(props: PointsProps) -> Element {
                                                 );
                                                 let style = format!("color: {color};");
                                                 let is_active = active_index == Some(row_idx);
+
+                                                let custom_dot = if props.show_dots {
+                                                    props
+                                                        .dot_renderer
+                                                        .map(|cb| cb.call((row_idx, px, py, color.clone())))
+                                                } else {
+                                                    None
+                                                };
+
+                                                let label_el = if props.show_labels {
+                                                    let raw_label = match props.label_source {
+                                                        BarLabelSource::Value => {
+                                                            format_chart_number(val)
+                                                        }
+                                                        BarLabelSource::Category => {
+                                                            row.label.clone()
+                                                        }
+                                                    };
+                                                    let label_text = match props.label_format {
+                                                        Some(cb) => cb.call(raw_label),
+                                                        None => raw_label,
+                                                    };
+                                                    let ly = py - label_offset;
+                                                    Some(rsx! {
+                                                        text {
+                                                            "data-chart-point-label": "",
+                                                            "data-series": "{series_key}",
+                                                            "data-index": "{row_idx}",
+                                                            class: "cx-point-label",
+                                                            x: "{px:.2}",
+                                                            y: "{ly:.2}",
+                                                            text_anchor: "middle",
+                                                            font_size: "12",
+                                                            style: "color: var(--foreground, #111827);",
+                                                            fill: "currentColor",
+                                                            "{label_text}"
+                                                        }
+                                                    })
+                                                } else {
+                                                    None
+                                                };
 
                                                 rsx! {
                                                     g {
@@ -127,21 +199,28 @@ pub fn Points(props: PointsProps) -> Element {
                                                                 fill_opacity: "0.22",
                                                             }
                                                         }
-                                                        circle {
-                                                            "data-chart-point": "",
-                                                            "data-series": "{series_key}",
-                                                            "data-index": "{row_idx}",
-                                                            "data-active": if is_active { "true" } else { "false" },
-                                                            class: "cx-point",
-                                                            cx: "{px:.2}",
-                                                            cy: "{py:.2}",
-                                                            r: if props.show_active_halo && is_active {
-                                                                format!("{halo_inner_r:.2}")
-                                                            } else {
-                                                                format!("{radius:.2}")
-                                                            },
-                                                            fill: "currentColor",
+                                                        if let Some(dot_el) = custom_dot {
+                                                            {dot_el}
+                                                        } else if props.show_dots {
+                                                            circle {
+                                                                "data-chart-point": "",
+                                                                "data-chart-active-dot": (is_active && (props.show_active_dot || props.show_active_halo)).then_some(""),
+                                                                "data-series": "{series_key}",
+                                                                "data-index": "{row_idx}",
+                                                                "data-active": if is_active { "true" } else { "false" },
+                                                                class: "cx-point",
+                                                                cx: "{px:.2}",
+                                                                cy: "{py:.2}",
+                                                                r: if is_active && (props.show_active_dot || props.show_active_halo) {
+                                                                    format!("{halo_inner_r:.2}")
+                                                                } else {
+                                                                    format!("{radius:.2}")
+                                                                },
+                                                                fill: "currentColor",
+                                                                stroke: "none",
+                                                            }
                                                         }
+                                                        {label_el}
                                                     }
                                                 }
                                             }
