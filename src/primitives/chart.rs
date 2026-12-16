@@ -157,6 +157,7 @@ pub fn Chart(props: ChartProps) -> Element {
     let local_interaction = use_signal(ChartInteractionState::new);
     let local_tooltip_cursor = use_signal(|| Option::<bool>::None);
     let local_datum_anchors = use_signal(Vec::new);
+    let local_sync_datum_anchors = use_hook(|| CopyValue::new(Vec::new()));
     let local_default_index = use_signal(|| Option::<usize>::None);
     let local_escape_generation = use_signal(|| 0_u64);
     let local_plot_offset = use_signal(|| (0.0_f64, 0.0_f64));
@@ -182,6 +183,7 @@ pub fn Chart(props: ChartProps) -> Element {
         interaction: local_interaction,
         tooltip_cursor: local_tooltip_cursor,
         datum_anchors: local_datum_anchors,
+        sync_datum_anchors: local_sync_datum_anchors,
         default_index: local_default_index,
         escape_generation: local_escape_generation,
         plot_offset: local_plot_offset,

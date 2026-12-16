@@ -190,6 +190,11 @@ pub struct PieProps {
     /// Opacity applied to non-active slices when another slice is active (default `1.0`).
     #[props(default = 1.0)]
     pub dimmed_opacity: f64,
+    /// When `true`, renders ONLY slice labels and connector lines inside
+    /// `<g data-chart-pie-labels>` without slice paths, strokes, halos, or
+    /// `data-chart-pie` wrapper.
+    #[props(default)]
+    pub labels_only: bool,
     /// Additional CSS classes appended to `"cx-pie"`.
     #[props(default, into)]
     pub class: Option<String>,
@@ -204,7 +209,7 @@ pub struct PieProps {
 pub fn Pie(props: PieProps) -> Element {
     let ctx = use_chart();
     let dataset = ctx.dataset.read();
-    if dataset.is_empty() {
+    if dataset.is_empty() || (props.labels_only && !props.show_labels) {
         return rsx! {};
     }
 
@@ -282,6 +287,116 @@ pub fn Pie(props: PieProps) -> Element {
         .filter(|v| v.is_finite())
         .unwrap_or(outside_offset);
     let group_class = merge_class("cx-pie", props.class.as_deref());
+
+    if props.labels_only {
+        let label_group_class = merge_class("cx-pie-labels", props.class.as_deref());
+        return rsx! {
+            g {
+                "data-chart-pie-labels": "",
+                "data-value-key": "{value_key}",
+                class: "{label_group_class}",
+                for slice_pos in ordered_indices {
+                    {
+                        let slice = &slices[slice_pos];
+                        if slice.path.is_empty() {
+                            rsx! {}
+                        } else {
+                            let row_key = dataset
+                                .rows
+                                .get(slice.index)
+                                .and_then(|r| r.values.first().map(|(k, _)| k.as_str()));
+                            let color = resolve_slice_color(
+                                &config,
+                                &slice.label,
+                                row_key,
+                                slice.index,
+                                slice.color.as_deref(),
+                            );
+                            let style = format!("color: {color};");
+                            let label_text = match props.label_source {
+                                PieLabelSource::Value => {
+                                    format_axis_tick(slice.value, &props.label_format)
+                                }
+                                PieLabelSource::Category => slice.label.clone(),
+                                PieLabelSource::ConfigLabel => config
+                                    .get(&slice.label)
+                                    .or_else(|| config.get(&slice.label.to_ascii_lowercase()))
+                                    .filter(|c| !c.label.is_empty())
+                                    .map(|c| c.label.clone())
+                                    .unwrap_or_else(|| slice.label.clone()),
+                            };
+                            let (lx, ly, anchor, line_pts) = match props.label_position {
+                                PieLabelPosition::Inside => {
+                                    (slice.centroid.0, slice.centroid.1, "middle", None)
+                                }
+                                PieLabelPosition::Outside => {
+                                    let arc_params = ArcParams {
+                                        cx,
+                                        cy,
+                                        inner_radius: slice.inner_radius,
+                                        outer_radius: slice.outer_radius,
+                                        start_angle: slice.start_angle,
+                                        end_angle: slice.end_angle,
+                                        pad_angle: slice.pad_angle,
+                                        pad_radius: None,
+                                        corner_radius: props.corner_radius,
+                                    };
+                                    let (edge_pt, label_pt, text_anchor) =
+                                        arc_outer_label_point(arc_params, outside_offset);
+                                    let line_end =
+                                        if (line_len - outside_offset).abs() < f64::EPSILON {
+                                            label_pt
+                                        } else {
+                                            let (_, end_pt, _) =
+                                                arc_outer_label_point(arc_params, line_len);
+                                            end_pt
+                                        };
+                                    (
+                                        label_pt.0,
+                                        label_pt.1,
+                                        text_anchor.as_svg_attr(),
+                                        props.show_label_line.then_some((edge_pt, line_end)),
+                                    )
+                                }
+                            };
+                            rsx! {
+                                g {
+                                    key: "slice-label-{value_key}-{slice.index}",
+                                    if let Some(((x1, y1), (x2, y2))) = line_pts {
+                                        line {
+                                            "data-chart-pie-label-line": "",
+                                            "data-index": "{slice.index}",
+                                            class: "cx-pie-label-line",
+                                            x1: "{x1:.2}",
+                                            y1: "{y1:.2}",
+                                            x2: "{x2:.2}",
+                                            y2: "{y2:.2}",
+                                            style: "{style}",
+                                            stroke: "currentColor",
+                                            stroke_width: "1",
+                                        }
+                                    }
+                                    text {
+                                        "data-chart-pie-label": "",
+                                        "data-index": "{slice.index}",
+                                        class: "cx-pie-label",
+                                        x: "{lx:.2}",
+                                        y: "{ly:.2}",
+                                        text_anchor: "{anchor}",
+                                        dominant_baseline: "central",
+                                        font_size: "12",
+                                        style: "{label_style}",
+                                        fill: "currentColor",
+                                        "{label_text}"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+    }
 
     rsx! {
         g {
@@ -494,6 +609,10 @@ pub struct ArcProps {
     /// Renders an underlying background track arc when `true` (default `false`).
     #[props(default)]
     pub show_track: bool,
+    /// When `true`, renders ONLY the background track `<path data-chart-arc-track>`
+    /// without the filled arc, sibling stroke, or `<g data-chart-arc>` wrapper.
+    #[props(default)]
+    pub track_only: bool,
     /// Track start angle in degrees; defaults to `start_angle_deg`.
     #[props(default)]
     pub track_start_angle_deg: Option<f64>,
@@ -531,19 +650,7 @@ pub fn Arc(props: ArcProps) -> Element {
     let cx = props.cx.filter(|v| v.is_finite()).unwrap_or(w * 0.5);
     let cy = props.cy.filter(|v| v.is_finite()).unwrap_or(h * 0.5);
 
-    let arc_d = build_arc_path(ArcParams {
-        cx,
-        cy,
-        inner_radius: props.inner_radius.max(0.0),
-        outer_radius: props.outer_radius.max(0.0),
-        start_angle: props.start_angle_deg.to_radians(),
-        end_angle: props.end_angle_deg.to_radians(),
-        pad_angle: 0.0,
-        pad_radius: None,
-        corner_radius: props.corner_radius,
-    });
-
-    let track_d = if props.show_track {
+    let track_d = if props.show_track || props.track_only {
         let ts = props
             .track_start_angle_deg
             .unwrap_or(props.start_angle_deg)
@@ -577,8 +684,6 @@ pub fn Arc(props: ArcProps) -> Element {
         String::new()
     };
 
-    let color = sanitize_css_value(&props.color).unwrap_or_else(|| "var(--chart-1)".to_owned());
-    let arc_style = format!("color: {color};");
     let track_color =
         sanitize_css_value(&props.track_color).unwrap_or_else(|| "var(--muted, #e5e7eb)".to_owned());
     let track_style = format!("color: {track_color};");
@@ -587,6 +692,38 @@ pub fn Arc(props: ArcProps) -> Element {
     } else {
         1.0
     };
+
+    if props.track_only {
+        if track_d.is_empty() {
+            return rsx! {};
+        }
+        return rsx! {
+            path {
+                "data-chart-arc-track": "",
+                class: "cx-arc-track",
+                d: "{track_d}",
+                style: "{track_style}",
+                fill: "currentColor",
+                fill_opacity: "{track_opacity}",
+                stroke: "none",
+            }
+        };
+    }
+
+    let arc_d = build_arc_path(ArcParams {
+        cx,
+        cy,
+        inner_radius: props.inner_radius.max(0.0),
+        outer_radius: props.outer_radius.max(0.0),
+        start_angle: props.start_angle_deg.to_radians(),
+        end_angle: props.end_angle_deg.to_radians(),
+        pad_angle: 0.0,
+        pad_radius: None,
+        corner_radius: props.corner_radius,
+    });
+
+    let color = sanitize_css_value(&props.color).unwrap_or_else(|| "var(--chart-1)".to_owned());
+    let arc_style = format!("color: {color};");
     let stroke_width = props.stroke_width.filter(|w| w.is_finite() && *w > 0.0);
     let stroke_color = props
         .stroke_color

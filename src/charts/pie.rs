@@ -262,6 +262,10 @@ fn PieChartBody(props: PieChartBodyProps) -> Element {
         (PointerHitSpec::PolarPieRings { cx, cy, rings }, targets)
     };
 
+    let default_anchors = hit_spec.datum_anchors(&ctx.layout.read());
+    let has_above_marks = props.above_marks != VNode::empty();
+    let value_key_labels = props.value_key.clone();
+
     rsx! {
         Svg {
             {props.below_marks}
@@ -286,13 +290,7 @@ fn PieChartBody(props: PieChartBodyProps) -> Element {
                 start_angle_deg: props.start_angle,
                 end_angle_deg: props.end_angle,
                 sort: props.sort,
-                show_labels: props.show_labels,
-                label_position: props.label_position,
-                label_source: props.label_source,
-                label_offset: props.label_offset,
-                label_line_length: props.label_line_length,
-                show_label_line: props.show_label_line,
-                label_color: props.label_color,
+                show_labels: false,
             }
             for (ring_idx, ring) in props.secondary_rings.iter().enumerate() {
                 Pie {
@@ -313,12 +311,47 @@ fn PieChartBody(props: PieChartBodyProps) -> Element {
                     show_labels: false,
                 }
             }
-            {props.above_marks}
+        }
+        if has_above_marks {
+            Svg {
+                static_overlay: true,
+                {props.above_marks}
+            }
+        }
+        if props.show_labels {
+            Svg {
+                marks_overlay: true,
+                entry_animation: Some("reveal-labels-1900"),
+                animate: props.animate,
+                Pie {
+                    value_key: value_key_labels,
+                    cx: Some(cx),
+                    cy: Some(cy),
+                    inner_radius: props.inner_radius,
+                    outer_radius: Some(outer_radius),
+                    active_outer_radius_offset: props.active_outer_radius_offset,
+                    active_index: props.active_index,
+                    pad_angle_deg: props.pad_angle,
+                    corner_radius: props.corner_radius,
+                    start_angle_deg: props.start_angle,
+                    end_angle_deg: props.end_angle,
+                    sort: props.sort,
+                    show_labels: true,
+                    label_position: props.label_position,
+                    label_source: props.label_source,
+                    label_offset: props.label_offset,
+                    label_line_length: props.label_line_length,
+                    show_label_line: props.show_label_line,
+                    label_color: props.label_color,
+                    labels_only: true,
+                }
+            }
         }
         PointerOverlay { spec: hit_spec }
         KeyboardHitLayer { targets: kb_targets }
         if let Some(tooltip_el) = props.tooltip {
             TooltipAnchor {
+                default_anchors: Some(default_anchors),
                 {tooltip_el}
             }
         }

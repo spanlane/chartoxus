@@ -83,6 +83,12 @@ pub struct AreaChartProps {
     /// Radius of vertex dots in CSS pixels (default `3.5`).
     #[props(default = 3.5)]
     pub dot_radius: f64,
+    /// Renders an active vertex dot at `ctx.active_index()` when `true` (default `true`).
+    #[props(default = true)]
+    pub show_active_dot: bool,
+    /// Renders a translucent outer halo ring around the active dot when `true` (default `false`).
+    #[props(default)]
+    pub show_active_halo: bool,
     /// Renders horizontal plot gridlines when `true` (default `true`).
     #[props(default = true)]
     pub show_grid: bool,
@@ -147,6 +153,7 @@ pub struct AreaChartProps {
 #[derive(Props, Clone, PartialEq)]
 struct AreaChartBodyProps {
     series: Vec<String>,
+    reversed: bool,
     stack_mode: StackMode,
     curve: CurveKind,
     gradient: bool,
@@ -158,6 +165,8 @@ struct AreaChartBodyProps {
     stroke_width: f64,
     show_dots: bool,
     dot_radius: f64,
+    show_active_dot: bool,
+    show_active_halo: bool,
     show_grid: bool,
     grid_dashed: bool,
     show_x_axis: bool,
@@ -191,6 +200,16 @@ fn AreaChartBody(props: AreaChartBodyProps) -> Element {
     let dash = grid_dasharray(props.grid_dashed);
     let (hit_spec, kb_targets) =
         build_cartesian_interaction(&ctx, &resolved_series, false, 0.2, 0.1);
+    let default_anchors = hit_spec.datum_anchors(&ctx.layout.read());
+    let has_above_marks = props.above_marks != VNode::empty();
+    let has_active_area_overlay =
+        (props.show_active_dot || props.show_active_halo) && ctx.active_index().is_some();
+    let entry_anim = if props.reversed {
+        "reveal-x-reverse"
+    } else {
+        "reveal-x"
+    };
+    let series_opt_active = series_opt.clone();
 
     rsx! {
         Svg {
@@ -234,7 +253,7 @@ fn AreaChartBody(props: AreaChartBodyProps) -> Element {
         }
         Svg {
             marks_overlay: true,
-            entry_animation: Some("reveal-x"),
+            entry_animation: Some(entry_anim),
             animate: props.animate,
             Area {
                 series_keys: series_opt,
@@ -249,13 +268,34 @@ fn AreaChartBody(props: AreaChartBodyProps) -> Element {
                 stroke_width: props.stroke_width,
                 show_dots: props.show_dots,
                 dot_radius: props.dot_radius,
+                show_active_dot: false,
+                show_active_halo: false,
             }
-            {props.above_marks}
+        }
+        if has_above_marks || has_active_area_overlay {
+            Svg {
+                static_overlay: true,
+                if has_active_area_overlay {
+                    Area {
+                        series_keys: series_opt_active,
+                        stack_mode: Some(props.stack_mode),
+                        curve: props.curve,
+                        gradient: false,
+                        dot_radius: props.dot_radius,
+                        show_dots: false,
+                        show_active_dot: props.show_active_dot,
+                        show_active_halo: props.show_active_halo,
+                        active_dot_only: true,
+                    }
+                }
+                {props.above_marks}
+            }
         }
         PointerOverlay { spec: hit_spec }
         KeyboardHitLayer { targets: kb_targets }
         if let Some(tooltip_el) = props.tooltip {
             TooltipAnchor {
+                default_anchors: Some(default_anchors),
                 {tooltip_el}
             }
         }
@@ -290,6 +330,7 @@ pub fn AreaChart(props: AreaChartProps) -> Element {
             attributes: with_default_slot(props.attributes, "chart-area"),
             AreaChartBody {
                 series: props.series,
+                reversed: props.reversed,
                 stack_mode,
                 curve,
                 gradient: props.gradient,
@@ -301,6 +342,8 @@ pub fn AreaChart(props: AreaChartProps) -> Element {
                 stroke_width: props.stroke_width,
                 show_dots: props.show_dots,
                 dot_radius: props.dot_radius,
+                show_active_dot: props.show_active_dot,
+                show_active_halo: props.show_active_halo,
                 show_grid: props.show_grid,
                 grid_dashed: props.grid_dashed,
                 show_x_axis: props.show_x_axis,

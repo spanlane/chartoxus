@@ -277,6 +277,10 @@ pub struct ChartContext {
     /// Per-datum pixel-space anchors published by [`PointerOverlay`](crate::primitives::PointerOverlay)
     /// for `default_index` tooltips on Frame 1.
     pub datum_anchors: Signal<Vec<Option<ActiveAnchor>>>,
+    /// Non-reactive synchronous mirror of `datum_anchors` updated during
+    /// `PointerOverlay` render so sibling `<TooltipAnchor default_index>` resolves
+    /// exact anchors on Frame 1 (including SSR without `use_effect`).
+    pub(crate) sync_datum_anchors: CopyValue<Vec<Option<ActiveAnchor>>>,
     /// Optional default datum index registered by a tooltip for Frame 1 display.
     pub default_index: Signal<Option<usize>>,
     /// Monotonic counter incremented when [`InteractionAction::Escape`] is dispatched
@@ -664,6 +668,7 @@ pub fn provide_chart_context(
     let interaction = use_signal(ChartInteractionState::new);
     let tooltip_cursor = use_signal(|| Option::<bool>::None);
     let datum_anchors = use_signal(Vec::new);
+    let sync_datum_anchors = use_hook(|| CopyValue::new(Vec::new()));
     let default_index = use_signal(|| Option::<usize>::None);
     let escape_generation = use_signal(|| 0_u64);
     let plot_offset = use_signal(|| (0.0_f64, 0.0_f64));
@@ -689,6 +694,7 @@ pub fn provide_chart_context(
         interaction,
         tooltip_cursor,
         datum_anchors,
+        sync_datum_anchors,
         default_index,
         escape_generation,
         plot_offset,

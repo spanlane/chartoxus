@@ -607,8 +607,8 @@ fn high_level_six_charts_and_combo_parse_in_usvg_with_resolved_series_paints() {
 
     type SolidPaintExpectation<'a> = (&'a str, Option<&'a str>, (u8, u8, u8));
     let solid_expectations: &[SolidPaintExpectation<'_>] = &[
-        ("hl-bar", Some("reveal-bar-y"), (59, 130, 246)),    // #3b82f6
-        ("hl-line", Some("reveal-x"), (16, 185, 129)),       // #10b981
+        ("hl-bar", Some("reveal-bar-y-zero"), (59, 130, 246)), // #3b82f6
+        ("hl-line", Some("reveal-x"), (16, 185, 129)),         // #10b981
         ("hl-pie", Some("reveal-pie"), (245, 158, 11)),      // #f59e0b
         ("hl-radar", Some("reveal-radar"), (239, 68, 68)),   // #ef4444
         ("hl-radial", Some("reveal-radial"), (6, 182, 212)), // #06b6d4

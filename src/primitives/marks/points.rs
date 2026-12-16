@@ -279,6 +279,19 @@ pub fn Points(props: PointsProps) -> Element {
                                                                     stroke_width: "{sw}",
                                                                 }
                                                             }
+                                                        } else if show_active_marker {
+                                                            circle {
+                                                                "data-chart-active-dot": "",
+                                                                "data-series": "{series_key}",
+                                                                "data-index": "{row_idx}",
+                                                                "data-active": "true",
+                                                                class: "cx-active-dot",
+                                                                cx: "{px:.2}",
+                                                                cy: "{py:.2}",
+                                                                r: "{active_r:.2}",
+                                                                fill: "currentColor",
+                                                                stroke: "none",
+                                                            }
                                                         }
                                                         {label_el}
                                                     }

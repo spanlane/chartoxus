@@ -929,7 +929,7 @@ fn track3_5_polish_marks_layer_point_scale_active_dot_and_defaults() {
     assert_eq!(
         line_labels_html.matches("data-chart-active-dot=").count(),
         1,
-        "LineChart with show_dots=false and show_labels=true must still emit 1 active dot via Spline"
+        "LineChart with show_dots=false and show_labels=true must still emit 1 active dot via static foreground Points"
     );
     assert_eq!(line_labels_html.matches("data-chart-point-label=").count(), 2);
 }
@@ -1112,7 +1112,7 @@ fn track4_slice2_area_exact_ticks_bar_min_padding_radar_radius_axis_and_radial_p
         "BarChart label_color must apply to outer bar labels; got: {html_bar}"
     );
 
-    // 3. RadarChart show_radius_axis=true on max 305 scales peak to 305/320 and renders 0,80,160,240,320 ONCE in marks_overlay AFTER RadarSeries.
+    // 3. RadarChart show_radius_axis=true on max 305 scales peak to 305/320 and renders 0,80,160,240,320 ONCE in static_overlay AFTER RadarSeries.
     #[component]
     fn RadarRadiusOverlayApp() -> Element {
         let data = vec![
@@ -1166,12 +1166,17 @@ fn track4_slice2_area_exact_ticks_bar_min_padding_radar_radius_axis_and_radial_p
     let polygon_pos = html_radar
         .find("data-chart-radar-polygon=")
         .expect("expected data-chart-radar-polygon");
+    let static_svg_pos = html_radar
+        .find("data-chart-static-svg")
+        .expect("expected data-chart-static-svg");
     let first_tick_pos = html_radar
         .find("data-chart-radar-radius-tick=")
         .expect("expected data-chart-radar-radius-tick");
     assert!(
-        marks_svg_pos < polygon_pos && polygon_pos < first_tick_pos,
-        "Radar radius ticks must render inside marks_overlay <svg> AFTER RadarSeries polygons (marks={marks_svg_pos}, poly={polygon_pos}, tick={first_tick_pos})"
+        marks_svg_pos < polygon_pos
+            && polygon_pos < static_svg_pos
+            && static_svg_pos < first_tick_pos,
+        "Radar radius ticks must render inside static_overlay <svg> AFTER RadarSeries polygons (marks={marks_svg_pos}, poly={polygon_pos}, static={static_svg_pos}, tick={first_tick_pos})"
     );
 
     // 4. RadialChart: full_track=true partial gauge + stacked single-row multi-series + grid spokes.
@@ -1766,5 +1771,976 @@ fn track4_5_cartesian_and_polar_parity_regressions() {
         expand_part.matches(r#"data-chart-grid-line="horizontal""#).count(),
         5,
         "AreaChart StackMode::Expand must emit exactly 5 horizontal gridlines; got:\n{expand_part}"
+    );
+}
+
+#[test]
+fn track_b_m01_radial_tracks_in_static_base_and_stacked_arc_count() {
+    #[component]
+    fn RadialTracksApp() -> Element {
+        let gauge_data = vec![ChartDatum::new("safari").with_value("visitors", 200.0)];
+        let gauge_cfg = ChartConfig::new().with_series("safari", "Safari", "#10b981");
+
+        let stacked_data = vec![
+            ChartDatum::new("january")
+                .with_value("mobile", 570.0)
+                .with_value("desktop", 1260.0),
+        ];
+        let stacked_cfg = ChartConfig::new()
+            .with_series("mobile", "Mobile", "#10b981")
+            .with_series("desktop", "Desktop", "#3b82f6");
+
+        rsx! {
+            div {
+                RadialChart {
+                    standalone: true,
+                    data: gauge_data,
+                    config: Some(gauge_cfg),
+                    id: "tb-m01-gauge",
+                    initial_dimension: Some((250.0, 250.0)),
+                    value_key: "visitors",
+                    max_value: Some(250.0),
+                    start_angle: 90.0,
+                    end_angle: -160.0,
+                    show_track: true,
+                    full_track: true,
+                }
+                RadialChart {
+                    standalone: true,
+                    data: stacked_data,
+                    config: Some(stacked_cfg),
+                    id: "tb-m01-stacked",
+                    initial_dimension: Some((250.0, 250.0)),
+                    series: vec!["mobile".to_owned(), "desktop".to_owned()],
+                    stacked: true,
+                    show_track: true,
+                    start_angle: 90.0,
+                    end_angle: -90.0,
+                }
+            }
+        }
+    }
+
+    let html = render_settled(RadialTracksApp);
+    let gauge = html
+        .split(r#"data-chart="tb-m01-gauge""#)
+        .nth(1)
+        .and_then(|s| s.split(r#"data-chart="tb-m01-stacked""#).next())
+        .expect("tb-m01-gauge section");
+    let marks_pos = gauge
+        .find("data-chart-marks-layer")
+        .expect("marks layer in gauge");
+    let track_pos = gauge
+        .find("data-chart-arc-track=")
+        .expect("arc track in gauge");
+    assert!(
+        track_pos < marks_pos,
+        "M-01: track must render in static base SVG before data-chart-marks-layer (track={track_pos}, marks={marks_pos})"
+    );
+    assert_eq!(
+        gauge[marks_pos..].matches("data-chart-arc-track=").count(),
+        0,
+        "M-01: zero tracks allowed inside data-chart-marks-layer"
+    );
+
+    let stacked = html
+        .split(r#"data-chart="tb-m01-stacked""#)
+        .nth(1)
+        .expect("tb-m01-stacked section");
+    let stacked_marks_pos = stacked
+        .find("data-chart-marks-layer")
+        .expect("marks layer in stacked radial");
+    assert_eq!(
+        stacked[..stacked_marks_pos]
+            .matches("data-chart-arc-track=")
+            .count(),
+        1,
+        "M-01: stacked radial emits 1 deduplicated track in static base"
+    );
+    assert_eq!(
+        stacked[stacked_marks_pos..]
+            .matches("data-chart-arc-track=")
+            .count(),
+        0,
+        "M-01: zero tracks inside stacked radial marks layer"
+    );
+    assert_eq!(
+        stacked.matches(r#"data-chart-arc="""#).count(),
+        2,
+        "M-01: 2-segment stacked radial must preserve data-chart-arc count == 2"
+    );
+}
+
+#[test]
+fn track_b_m02_radar_radius_axis_in_static_foreground() {
+    #[component]
+    fn RadarStaticRadiusApp() -> Element {
+        let data = vec![
+            ChartDatum::new("Jan").with_value("desktop", 260.0),
+            ChartDatum::new("Feb").with_value("desktop", 180.0),
+            ChartDatum::new("Mar").with_value("desktop", 210.0),
+            ChartDatum::new("Apr").with_value("desktop", 150.0),
+        ];
+        let cfg = ChartConfig::new().with_series("desktop", "Desktop", "#3b82f6");
+        rsx! {
+            RadarChart {
+                data,
+                config: Some(cfg),
+                id: "tb-m02-radar",
+                initial_dimension: Some((260.0, 260.0)),
+                show_radius_axis: true,
+            }
+        }
+    }
+
+    let html = render_settled(RadarStaticRadiusApp);
+    let marks_pos = html
+        .find("data-chart-marks-layer")
+        .expect("marks layer in radar");
+    let static_pos = html
+        .find("data-chart-static-layer")
+        .expect("static foreground layer in radar");
+    let tick_pos = html
+        .find("data-chart-radar-radius-tick=")
+        .expect("radius tick in radar");
+    assert!(
+        marks_pos < static_pos && static_pos < tick_pos,
+        "M-02: radius ticks must appear inside data-chart-static-layer after data-chart-marks-layer"
+    );
+    let static_tag_end = html[static_pos..]
+        .find('>')
+        .map(|o| static_pos + o)
+        .expect("closing > for static layer");
+    let static_open_tag = &html[static_pos..static_tag_end];
+    assert!(
+        !static_open_tag.contains("data-chart-entry")
+            && !static_open_tag.contains("data-chart-animate"),
+        "M-02: static foreground layer must have zero data-chart-entry / data-chart-animate; got: {static_open_tag}"
+    );
+}
+
+#[test]
+fn track_b_m03_all_six_shells_above_marks_static_and_idle_omitted() {
+    #[component]
+    fn SixShellsAboveMarksApp() -> Element {
+        let data = vec![
+            ChartDatum::new("Jan").with_value("desktop", 120.0),
+            ChartDatum::new("Feb").with_value("desktop", 240.0),
+            ChartDatum::new("Mar").with_value("desktop", 180.0),
+        ];
+        let cfg = ChartConfig::new().with_series("desktop", "Desktop", "#3b82f6");
+        rsx! {
+            div {
+                // With above_marks across all 6 shells
+                AreaChart {
+                    standalone: true,
+                    id: "tb-m03-area-above",
+                    data: data.clone(),
+                    config: Some(cfg.clone()),
+                    above_marks: rsx! { text { "data-tb-above": "area", "A" } },
+                }
+                BarChart {
+                    standalone: true,
+                    id: "tb-m03-bar-above",
+                    data: data.clone(),
+                    config: Some(cfg.clone()),
+                    above_marks: rsx! { text { "data-tb-above": "bar", "B" } },
+                }
+                LineChart {
+                    standalone: true,
+                    id: "tb-m03-line-above",
+                    data: data.clone(),
+                    config: Some(cfg.clone()),
+                    show_dots: false,
+                    above_marks: rsx! { text { "data-tb-above": "line", "L" } },
+                }
+                PieChart {
+                    standalone: true,
+                    id: "tb-m03-pie-above",
+                    data: data.clone(),
+                    config: Some(cfg.clone()),
+                    show_labels: false,
+                    above_marks: rsx! { CenterLabel { title: "540", subtitle: "Total" } },
+                }
+                RadarChart {
+                    standalone: true,
+                    id: "tb-m03-radar-above",
+                    data: data.clone(),
+                    config: Some(cfg.clone()),
+                    above_marks: rsx! { text { "data-tb-above": "radar", "R" } },
+                }
+                RadialChart {
+                    standalone: true,
+                    id: "tb-m03-radial-above",
+                    data: data.clone(),
+                    config: Some(cfg.clone()),
+                    above_marks: rsx! { CenterLabel { title: "240", subtitle: "Max" } },
+                }
+                // Idle charts with empty above_marks and no static foreground marks
+                AreaChart {
+                    standalone: true,
+                    id: "tb-m03-area-idle",
+                    data: data.clone(),
+                    config: Some(cfg.clone()),
+                }
+                BarChart {
+                    standalone: true,
+                    id: "tb-m03-bar-idle",
+                    data: data.clone(),
+                    config: Some(cfg.clone()),
+                }
+                LineChart {
+                    standalone: true,
+                    id: "tb-m03-line-idle",
+                    data: data.clone(),
+                    config: Some(cfg.clone()),
+                    show_dots: false,
+                }
+                PieChart {
+                    standalone: true,
+                    id: "tb-m03-pie-idle",
+                    data: data.clone(),
+                    config: Some(cfg.clone()),
+                    show_labels: false,
+                }
+                RadarChart {
+                    standalone: true,
+                    id: "tb-m03-radar-idle",
+                    data: data.clone(),
+                    config: Some(cfg.clone()),
+                }
+                RadialChart {
+                    standalone: true,
+                    id: "tb-m03-radial-idle",
+                    data,
+                    config: Some(cfg),
+                }
+            }
+        }
+    }
+
+    let html = render_settled(SixShellsAboveMarksApp);
+    let sections = [
+        ("tb-m03-area-above", "tb-m03-bar-above", r#"data-tb-above="area""#),
+        ("tb-m03-bar-above", "tb-m03-line-above", r#"data-tb-above="bar""#),
+        ("tb-m03-line-above", "tb-m03-pie-above", r#"data-tb-above="line""#),
+        ("tb-m03-pie-above", "tb-m03-radar-above", r#"data-chart-center-label="""#),
+        ("tb-m03-radar-above", "tb-m03-radial-above", r#"data-tb-above="radar""#),
+        ("tb-m03-radial-above", "tb-m03-area-idle", r#"data-chart-center-label="""#),
+    ];
+    for (id, next_id, marker) in sections {
+        let part = html
+            .split(&format!(r#"data-chart="{id}""#))
+            .nth(1)
+            .and_then(|s| s.split(&format!(r#"data-chart="{next_id}""#)).next())
+            .unwrap_or_else(|| panic!("missing section {id}"));
+        let marks_pos = part.find("data-chart-marks-layer").expect("marks layer");
+        let static_pos = part.find("data-chart-static-layer").expect("static layer");
+        let marker_pos = part.find(marker).unwrap_or_else(|| panic!("missing {marker} in {id}"));
+        assert!(
+            marks_pos < static_pos && static_pos < marker_pos,
+            "M-03 ({id}): above_marks must render inside data-chart-static-layer after marks layer"
+        );
+    }
+
+    let idle_ids = [
+        ("tb-m03-area-idle", Some("tb-m03-bar-idle")),
+        ("tb-m03-bar-idle", Some("tb-m03-line-idle")),
+        ("tb-m03-line-idle", Some("tb-m03-pie-idle")),
+        ("tb-m03-pie-idle", Some("tb-m03-radar-idle")),
+        ("tb-m03-radar-idle", Some("tb-m03-radial-idle")),
+        ("tb-m03-radial-idle", None),
+    ];
+    for (id, next_opt) in idle_ids {
+        let tail = html
+            .split(&format!(r#"data-chart="{id}""#))
+            .nth(1)
+            .unwrap_or_else(|| panic!("missing idle section {id}"));
+        let part = match next_opt {
+            Some(next_id) => tail
+                .split(&format!(r#"data-chart="{next_id}""#))
+                .next()
+                .unwrap_or(tail),
+            None => tail,
+        };
+        assert!(
+            !part.contains("data-chart-static-layer"),
+            "M-03 ({id}): idle chart with empty above_marks must omit data-chart-static-layer"
+        );
+    }
+}
+
+#[test]
+fn track_b_m04_m08c_line_static_dots_points_active_and_area_active_overlay() {
+    #[component]
+    fn DotsAndActiveApp() -> Element {
+        let data = vec![
+            ChartDatum::new("Jan").with_value("desktop", 100.0),
+            ChartDatum::new("Feb").with_value("desktop", 220.0),
+            ChartDatum::new("Mar").with_value("desktop", 160.0),
+        ];
+        let cfg = ChartConfig::new().with_series("desktop", "Desktop", "#3b82f6");
+        rsx! {
+            div {
+                LineChart {
+                    standalone: true,
+                    id: "tb-m04-line-dots",
+                    data: data.clone(),
+                    config: Some(cfg.clone()),
+                    show_dots: true,
+                }
+                LineChart {
+                    standalone: true,
+                    id: "tb-m04-line-nodots-active",
+                    data,
+                    config: Some(cfg),
+                    show_dots: false,
+                    show_active_dot: true,
+                    above_marks: rsx! { ActivateDatum { index: 1 } },
+                }
+            }
+        }
+    }
+
+    let html = render_settled(DotsAndActiveApp);
+
+    // 1. LineChart vertex dots live inside data-chart-static-layer, not marks_overlay.
+    let line_dots = html
+        .split(r#"data-chart="tb-m04-line-dots""#)
+        .nth(1)
+        .and_then(|s| s.split(r#"data-chart="tb-m04-line-nodots-active""#).next())
+        .expect("tb-m04-line-dots section");
+    let marks_pos = line_dots.find("data-chart-marks-layer").expect("marks layer");
+    let static_pos = line_dots
+        .find("data-chart-static-layer")
+        .expect("static layer for line dots");
+    let point_pos = line_dots
+        .find("data-chart-point=")
+        .expect("line vertex dot");
+    assert!(
+        marks_pos < static_pos && static_pos < point_pos,
+        "M-04: LineChart vertex dots must render in static foreground layer"
+    );
+    assert_eq!(
+        line_dots[marks_pos..static_pos]
+            .matches("data-chart-point=")
+            .count(),
+        0,
+        "M-04: zero vertex dots inside animated marks layer"
+    );
+
+    // 2. Points with show_dots=false, show_active_dot=true renders active dot in static foreground.
+    let line_nodots = html
+        .split(r#"data-chart="tb-m04-line-nodots-active""#)
+        .nth(1)
+        .expect("tb-m04-line-nodots-active section");
+    let static_pos_nd = line_nodots
+        .find("data-chart-static-layer")
+        .expect("static layer for active dot");
+    let active_dot_pos = line_nodots
+        .find("data-chart-active-dot=")
+        .expect("active dot");
+    assert!(
+        static_pos_nd < active_dot_pos,
+        "M-08c: LineChart active dot must render in static foreground layer"
+    );
+    assert_eq!(line_nodots.matches("data-chart-active-dot=").count(), 1);
+    assert_eq!(line_nodots.matches("data-chart-point=").count(), 0);
+
+    // 3. AreaChart active dot/halo renders in static foreground with data-chart-area-active,
+    //    zero duplicate <linearGradient id> and single data-chart-areas="".
+    #[component]
+    fn AreaActiveOnlyApp() -> Element {
+        let data = vec![
+            ChartDatum::new("Jan").with_value("desktop", 100.0),
+            ChartDatum::new("Feb").with_value("desktop", 220.0),
+            ChartDatum::new("Mar").with_value("desktop", 160.0),
+        ];
+        let cfg = ChartConfig::new().with_series("desktop", "Desktop", "#3b82f6");
+        rsx! {
+            AreaChart {
+                standalone: true,
+                id: "tb-m08c-area-active-solo",
+                data,
+                config: Some(cfg),
+                gradient: true,
+                show_active_dot: true,
+                show_active_halo: true,
+                above_marks: rsx! { ActivateDatum { index: 1 } },
+            }
+        }
+    }
+    let area = render_settled(AreaActiveOnlyApp);
+    let area_static_pos = area
+        .find("data-chart-static-layer")
+        .expect("static layer for area active");
+    let area_active_pos = area
+        .find(r#"data-chart-area-active="""#)
+        .unwrap_or_else(|| panic!("data-chart-area-active in static layer; got:\n{area}"));
+    assert!(
+        area_static_pos < area_active_pos,
+        "M-08c: AreaChart active dot/halo must render in static foreground"
+    );
+    assert_eq!(
+        area.matches("<linearGradient").count(),
+        1,
+        "M-08c: AreaChart active_dot_only must not emit duplicate <linearGradient>"
+    );
+    assert_eq!(
+        area.matches(r#"data-chart-areas="""#).count(),
+        1,
+        "M-08c: AreaChart active_dot_only must not emit duplicate data-chart-areas"
+    );
+    assert_eq!(area.matches("data-chart-active-halo=").count(), 1);
+}
+
+#[test]
+fn track_b_m05_deferred_data_labels_and_animate_false() {
+    use chartoxus::primitives::{BarLabelSource, PieSecondaryRing};
+
+    #[component]
+    fn DeferredLabelsApp() -> Element {
+        let data = vec![
+            ChartDatum::new("Jan")
+                .with_value("desktop", 186.0)
+                .with_value("mobile", 80.0),
+            ChartDatum::new("Feb")
+                .with_value("desktop", 305.0)
+                .with_value("mobile", 200.0),
+        ];
+        let cfg = ChartConfig::new()
+            .with_series("desktop", "Desktop", "#3b82f6")
+            .with_series("mobile", "Mobile", "#10b981");
+        rsx! {
+            div {
+                RadialChart {
+                    standalone: true,
+                    id: "tb-m05-radial",
+                    data: data.clone(),
+                    config: Some(cfg.clone()),
+                    value_key: "desktop",
+                    show_labels: true,
+                }
+                PieChart {
+                    standalone: true,
+                    id: "tb-m05-pie",
+                    data: data.clone(),
+                    config: Some(cfg.clone()),
+                    value_key: "desktop",
+                    show_labels: true,
+                    secondary_rings: vec![PieSecondaryRing {
+                        value_key: "mobile".to_owned(),
+                        inner_radius: 20.0,
+                        outer_radius: 40.0,
+                        ..Default::default()
+                    }],
+                }
+                BarChart {
+                    standalone: true,
+                    id: "tb-m05-bar",
+                    data: data.clone(),
+                    config: Some(cfg.clone()),
+                    series: vec!["desktop".to_owned()],
+                    show_labels: true,
+                    inside_label_source: Some(BarLabelSource::Category),
+                }
+                LineChart {
+                    standalone: true,
+                    id: "tb-m05-line",
+                    data: data.clone(),
+                    config: Some(cfg.clone()),
+                    series: vec!["desktop".to_owned()],
+                    show_labels: true,
+                    animate: false,
+                }
+            }
+        }
+    }
+
+    let html = render_settled(DeferredLabelsApp);
+
+    // Radial: deferred reveal-labels-1500
+    let radial = html
+        .split(r#"data-chart="tb-m05-radial""#)
+        .nth(1)
+        .and_then(|s| s.split(r#"data-chart="tb-m05-pie""#).next())
+        .expect("radial section");
+    let radial_labels_layer = radial
+        .find(r#"data-chart-entry="reveal-labels-1500""#)
+        .expect("radial reveal-labels-1500 layer");
+    assert_eq!(
+        radial[..radial_labels_layer]
+            .matches("data-chart-radial-label=")
+            .count(),
+        0,
+        "M-05: radial primary marks layer must contain zero labels"
+    );
+    assert_eq!(
+        radial[radial_labels_layer..]
+            .matches("data-chart-radial-label=")
+            .count(),
+        2
+    );
+
+    // Pie: deferred reveal-labels-1900, 2-ring preserves data-chart-pie="" count == 2
+    let pie = html
+        .split(r#"data-chart="tb-m05-pie""#)
+        .nth(1)
+        .and_then(|s| s.split(r#"data-chart="tb-m05-bar""#).next())
+        .expect("pie section");
+    let pie_labels_layer = pie
+        .find(r#"data-chart-entry="reveal-labels-1900""#)
+        .expect("pie reveal-labels-1900 layer");
+    assert_eq!(
+        pie[..pie_labels_layer]
+            .matches("data-chart-pie-label=")
+            .count(),
+        0,
+        "M-05: pie primary marks layer must contain zero labels"
+    );
+    assert_eq!(
+        pie[pie_labels_layer..]
+            .matches("data-chart-pie-label=")
+            .count(),
+        2
+    );
+    assert_eq!(
+        pie.matches(r#"data-chart-pie="""#).count(),
+        2,
+        "M-05: 2-ring PieChart must preserve data-chart-pie count == 2"
+    );
+
+    // Bar: deferred reveal-labels-400 for both outer and inside labels
+    let bar = html
+        .split(r#"data-chart="tb-m05-bar""#)
+        .nth(1)
+        .and_then(|s| s.split(r#"data-chart="tb-m05-line""#).next())
+        .expect("bar section");
+    let bar_labels_layer = bar
+        .find(r#"data-chart-entry="reveal-labels-400""#)
+        .expect("bar reveal-labels-400 layer");
+    assert_eq!(
+        bar[..bar_labels_layer]
+            .matches("data-chart-bar-label=")
+            .count(),
+        0
+    );
+    assert_eq!(
+        bar[..bar_labels_layer]
+            .matches("data-chart-bar-inside-label=")
+            .count(),
+        0
+    );
+    assert_eq!(
+        bar[bar_labels_layer..]
+            .matches("data-chart-bar-label=")
+            .count(),
+        2
+    );
+    assert_eq!(
+        bar[bar_labels_layer..]
+            .matches("data-chart-bar-inside-label=")
+            .count(),
+        2
+    );
+    assert_eq!(bar.matches(r#"data-chart-bars="""#).count(), 1);
+
+    // Line: deferred reveal-labels-1500 and animate: false -> data-chart-animate="false"
+    let line = html
+        .split(r#"data-chart="tb-m05-line""#)
+        .nth(1)
+        .expect("line section");
+    let line_labels_layer = line
+        .find(r#"data-chart-entry="reveal-labels-1500""#)
+        .expect("line reveal-labels-1500 layer");
+    assert_eq!(
+        line[..line_labels_layer]
+            .matches("data-chart-point-label=")
+            .count(),
+        0
+    );
+    assert_eq!(
+        line[line_labels_layer..]
+            .matches("data-chart-point-label=")
+            .count(),
+        2
+    );
+    assert_eq!(
+        line.matches(r#"data-chart-animate="false""#).count(),
+        2,
+        "M-05: animate=false must set data-chart-animate=\"false\" on both marks and deferred label layers"
+    );
+}
+
+#[test]
+fn track_b_m06_radial_partial_sweep_presets_and_seven_vertex_invariant() {
+    #[component]
+    fn RadialBucketsApp() -> Element {
+        let data = vec![ChartDatum::new("safari").with_value("visitors", 200.0)];
+        let cfg = ChartConfig::new().with_series("safari", "Safari", "#10b981");
+        rsx! {
+            div {
+                RadialChart {
+                    standalone: true,
+                    id: "tb-m06-100",
+                    data: data.clone(),
+                    config: Some(cfg.clone()),
+                    start_angle: 90.0,
+                    end_angle: -10.0,
+                }
+                RadialChart {
+                    standalone: true,
+                    id: "tb-m06-180",
+                    data: data.clone(),
+                    config: Some(cfg.clone()),
+                    start_angle: 90.0,
+                    end_angle: -90.0,
+                }
+                RadialChart {
+                    standalone: true,
+                    id: "tb-m06-250",
+                    data: data.clone(),
+                    config: Some(cfg.clone()),
+                    start_angle: 90.0,
+                    end_angle: -160.0,
+                }
+                RadialChart {
+                    standalone: true,
+                    id: "tb-m06-full",
+                    data: data.clone(),
+                    config: Some(cfg.clone()),
+                    start_angle: 90.0,
+                    end_angle: -270.0,
+                }
+                RadialChart {
+                    standalone: true,
+                    id: "tb-m06-bottom",
+                    data,
+                    config: Some(cfg),
+                    start_angle: 180.0,
+                    end_angle: -290.0,
+                }
+            }
+        }
+    }
+
+    let html = render_settled(RadialBucketsApp);
+    let checks = [
+        ("tb-m06-100", Some("tb-m06-180"), "reveal-radial-ccw-100"),
+        ("tb-m06-180", Some("tb-m06-250"), "reveal-radial-ccw-180"),
+        ("tb-m06-250", Some("tb-m06-full"), "reveal-radial-ccw-250"),
+        ("tb-m06-full", Some("tb-m06-bottom"), "reveal-radial-ccw"),
+        ("tb-m06-bottom", None, "reveal-radial-ccw-bottom"),
+    ];
+    for (id, next_opt, expected_entry) in checks {
+        let tail = html
+            .split(&format!(r#"data-chart="{id}""#))
+            .nth(1)
+            .unwrap_or_else(|| panic!("missing {id}"));
+        let part = match next_opt {
+            Some(next_id) => tail
+                .split(&format!(r#"data-chart="{next_id}""#))
+                .next()
+                .unwrap_or(tail),
+            None => tail,
+        };
+        assert!(
+            part.contains(&format!(r#"data-chart-entry="{expected_entry}""#)),
+            "M-06 ({id}): expected data-chart-entry=\"{expected_entry}\"; got:\n{part}"
+        );
+    }
+
+    // Every polygon(...) in CHARTOXUS_ANIMATION_CSS must have exact 7 vertices.
+    let css = chartoxus::CHARTOXUS_ANIMATION_CSS;
+    let mut polygon_count = 0usize;
+    let mut rest = css;
+    while let Some(start) = rest.find("polygon(") {
+        let after = &rest[start + "polygon(".len()..];
+        let end = after.find(')').expect("closing ) for polygon(");
+        let inner = &after[..end];
+        let vertices: Vec<&str> = inner.split(',').collect();
+        assert_eq!(
+            vertices.len(),
+            7,
+            "M-06: every sweep keyframe polygon must have exact 7 vertices; got: polygon({inner})"
+        );
+        polygon_count += 1;
+        rest = &after[end + 1..];
+    }
+    assert!(
+        polygon_count >= 90,
+        "M-06: expected >= 90 polygon frames across all 6 sweep keyframes, got {polygon_count}"
+    );
+}
+
+#[test]
+fn track_b_m07_bar_diverging_zero_baseline_reveal() {
+    #[component]
+    fn BarZeroRevealApp() -> Element {
+        let mixed = vec![
+            ChartDatum::new("Jan").with_value("visitors", 186.0),
+            ChartDatum::new("Feb").with_value("visitors", -207.0),
+        ];
+        let positive = vec![
+            ChartDatum::new("Jan").with_value("visitors", 186.0),
+            ChartDatum::new("Feb").with_value("visitors", 305.0),
+        ];
+        let cfg = ChartConfig::new().with_series("visitors", "Visitors", "#3b82f6");
+        rsx! {
+            div {
+                BarChart {
+                    standalone: true,
+                    id: "tb-m07-vert-neg",
+                    data: mixed.clone(),
+                    config: Some(cfg.clone()),
+                    initial_dimension: Some((400.0, 200.0)),
+                    padding: Some(chartoxus::chartcore::Padding::new(0.0, 0.0, 0.0, 0.0)),
+                    show_x_axis: false,
+                    show_y_axis: false,
+                }
+                BarChart {
+                    standalone: true,
+                    id: "tb-m07-horiz-neg",
+                    data: mixed,
+                    config: Some(cfg.clone()),
+                    orientation: BarOrientation::Horizontal,
+                    initial_dimension: Some((400.0, 200.0)),
+                    padding: Some(chartoxus::chartcore::Padding::new(0.0, 0.0, 0.0, 0.0)),
+                    show_x_axis: false,
+                    show_y_axis: false,
+                }
+                BarChart {
+                    standalone: true,
+                    id: "tb-m07-vert-pos",
+                    data: positive,
+                    config: Some(cfg),
+                    initial_dimension: Some((400.0, 200.0)),
+                }
+            }
+        }
+    }
+
+    let html = render_settled(BarZeroRevealApp);
+
+    // Vertical mixed [-207, 186]: nice domain is symmetric or covers both sides; verify reveal-bar-y-zero + transform-origin: 50% <px>px
+    let vert_neg = html
+        .split(r#"data-chart="tb-m07-vert-neg""#)
+        .nth(1)
+        .and_then(|s| s.split(r#"data-chart="tb-m07-horiz-neg""#).next())
+        .expect("vert-neg section");
+    assert!(
+        vert_neg.contains(r#"data-chart-entry="reveal-bar-y-zero""#),
+        "M-07: vertical diverging bar must select reveal-bar-y-zero"
+    );
+    assert!(
+        vert_neg.contains("transform-origin: 50% "),
+        "M-07: vertical diverging bar must set transform-origin: 50% <zero_y>px; got:\n{vert_neg}"
+    );
+
+    // Horizontal mixed
+    let horiz_neg = html
+        .split(r#"data-chart="tb-m07-horiz-neg""#)
+        .nth(1)
+        .and_then(|s| s.split(r#"data-chart="tb-m07-vert-pos""#).next())
+        .expect("horiz-neg section");
+    assert!(
+        horiz_neg.contains(r#"data-chart-entry="reveal-bar-x-zero""#),
+        "M-07: horizontal diverging bar must select reveal-bar-x-zero"
+    );
+    assert!(
+        horiz_neg.contains("px 50%;"),
+        "M-07: horizontal diverging bar must set transform-origin: <zero_x>px 50%; got:\n{horiz_neg}"
+    );
+
+    // All-positive vertical keeps reveal-bar-y with no transform-origin
+    let vert_pos = html
+        .split(r#"data-chart="tb-m07-vert-pos""#)
+        .nth(1)
+        .expect("vert-pos section");
+    assert!(
+        vert_pos.contains(r#"data-chart-entry="reveal-bar-y""#),
+        "M-07: all-positive vertical bar must keep reveal-bar-y"
+    );
+    assert!(
+        !vert_pos.contains("transform-origin:"),
+        "M-07: all-positive bar must not emit transform-origin"
+    );
+}
+
+#[test]
+fn track_b_m08_radar_no_opacity_reversed_clip_and_frame1_default_anchors() {
+    // M-08a: cx-reveal-radar has zero opacity rules
+    let css = chartoxus::CHARTOXUS_ANIMATION_CSS;
+    let radar_start = css
+        .find("@keyframes cx-reveal-radar")
+        .expect("cx-reveal-radar keyframe");
+    let radar_end = css[radar_start..]
+        .find("\n}\n")
+        .map(|o| radar_start + o + 2)
+        .expect("end of cx-reveal-radar");
+    let radar_block = &css[radar_start..radar_end];
+    assert!(
+        !radar_block.contains("opacity:"),
+        "M-08a: cx-reveal-radar must have zero opacity rules; got:\n{radar_block}"
+    );
+
+    // M-08b: reversed: true on AreaChart and LineChart selects reveal-x-reverse
+    #[component]
+    fn ReversedAndDefaultAnchorApp() -> Element {
+        let data = vec![
+            ChartDatum::new("Jan").with_value("desktop", 100.0),
+            ChartDatum::new("Feb").with_value("desktop", 200.0),
+            ChartDatum::new("Mar").with_value("desktop", 150.0),
+        ];
+        let cfg = ChartConfig::new().with_series("desktop", "Desktop", "#3b82f6");
+
+        // Sibling TooltipAnchor with outer provide_chart_context
+        #[component]
+        fn SiblingTooltipContainer() -> Element {
+            let data = vec![
+                ChartDatum::new("Jan").with_value("desktop", 100.0),
+                ChartDatum::new("Feb").with_value("desktop", 200.0),
+                ChartDatum::new("Mar").with_value("desktop", 150.0),
+            ];
+            let cfg = ChartConfig::new().with_series("desktop", "Desktop", "#3b82f6");
+            let _ctx = provide_chart_context(
+                cfg,
+                ChartDataset::from_datums(data),
+                Some("tb-m08d-sibling".to_owned()),
+                (400.0, 200.0),
+            );
+            rsx! {
+                div {
+                    "data-tb-sibling-wrap": "",
+                    BarChart {
+                        padding: Some(chartoxus::chartcore::Padding::new(0.0, 0.0, 0.0, 0.0)),
+                        show_x_axis: false,
+                        show_y_axis: false,
+                    }
+                    TooltipAnchor {
+                        default_index: Some(0),
+                        div { "Sibling Tooltip" }
+                    }
+                }
+            }
+        }
+
+        rsx! {
+            div {
+                AreaChart {
+                    standalone: true,
+                    id: "tb-m08b-area",
+                    data: data.clone(),
+                    config: Some(cfg.clone()),
+                    reversed: true,
+                }
+                LineChart {
+                    standalone: true,
+                    id: "tb-m08b-line",
+                    data: data.clone(),
+                    config: Some(cfg.clone()),
+                    reversed: true,
+                }
+                BarChart {
+                    standalone: true,
+                    id: "tb-m08d-embedded",
+                    data,
+                    config: Some(cfg),
+                    initial_dimension: Some((400.0, 200.0)),
+                    padding: Some(chartoxus::chartcore::Padding::new(0.0, 0.0, 0.0, 0.0)),
+                    show_x_axis: false,
+                    show_y_axis: false,
+                    tooltip: rsx! { div { "Embedded Tooltip" } },
+                    above_marks: rsx! {
+                        // Register default_index=0 synchronously on Frame 1 via embedded TooltipAnchor below
+                    },
+                }
+                SiblingTooltipContainer {}
+            }
+        }
+    }
+
+    // Render Frame 1 SSR WITHOUT running use_effect (rebuild_in_place only, no render_immediate).
+    let mut vdom = VirtualDom::new(ReversedAndDefaultAnchorApp);
+    vdom.rebuild_in_place();
+    let frame1_html = dioxus_ssr::render(&vdom);
+
+    let area = frame1_html
+        .split(r#"data-chart="tb-m08b-area""#)
+        .nth(1)
+        .and_then(|s| s.split(r#"data-chart="tb-m08b-line""#).next())
+        .expect("tb-m08b-area section");
+    assert!(
+        area.contains(r#"data-chart-entry="reveal-x-reverse""#),
+        "M-08b: AreaChart reversed=true must select reveal-x-reverse"
+    );
+
+    let line = frame1_html
+        .split(r#"data-chart="tb-m08b-line""#)
+        .nth(1)
+        .and_then(|s| s.split(r#"data-chart="tb-m08d-embedded""#).next())
+        .expect("tb-m08b-line section");
+    assert!(
+        line.contains(r#"data-chart-entry="reveal-x-reverse""#),
+        "M-08b: LineChart reversed=true must select reveal-x-reverse"
+    );
+
+    // Sibling TooltipAnchor with default_index=Some(0) resolves datum 0 X (not plot center 200.0!)
+    // on Frame 1 SSR without use_effect.
+    // Plot width=400, 3 bars -> datum 0 is in left third (~72px), so translate X = anchor.x + gap (~82px),
+    // whereas plot center fallback would be 200 + 10 = 210px.
+    let sibling = frame1_html
+        .split(r#"data-tb-sibling-wrap="""#)
+        .nth(1)
+        .expect("sibling wrapper");
+    assert!(
+        sibling.contains("visibility: visible;"),
+        "M-08d: sibling TooltipAnchor default_index must be visible on Frame 1 SSR"
+    );
+    assert!(
+        !sibling.contains("translate(210.00px,"),
+        "M-08d: sibling TooltipAnchor must resolve datum 0 anchor via sync_datum_anchors instead of plot center fallback; got:\n{sibling}"
+    );
+
+    // Embedded TooltipAnchor with default_index=Some(0) passed directly via default_anchors
+    #[component]
+    fn EmbeddedDefaultTooltipApp() -> Element {
+        let data = vec![
+            ChartDatum::new("Jan").with_value("desktop", 100.0),
+            ChartDatum::new("Feb").with_value("desktop", 200.0),
+            ChartDatum::new("Mar").with_value("desktop", 150.0),
+        ];
+        let cfg = ChartConfig::new().with_series("desktop", "Desktop", "#3b82f6");
+        let ctx = provide_chart_context(
+            cfg,
+            ChartDataset::from_datums(data),
+            Some("tb-m08d-emb-direct".to_owned()),
+            (400.0, 200.0),
+        );
+        // Set default_index synchronously before BarChart renders embedded TooltipAnchor
+        let mut default_idx = ctx.default_index;
+        if default_idx.peek().is_none() {
+            default_idx.set(Some(0));
+        }
+        rsx! {
+            BarChart {
+                padding: Some(chartoxus::chartcore::Padding::new(0.0, 0.0, 0.0, 0.0)),
+                show_x_axis: false,
+                show_y_axis: false,
+                tooltip: rsx! { div { "Embedded Direct Tooltip" } },
+            }
+        }
+    }
+
+    let mut emb_vdom = VirtualDom::new(EmbeddedDefaultTooltipApp);
+    emb_vdom.rebuild_in_place();
+    let emb_html = dioxus_ssr::render(&emb_vdom);
+    assert!(
+        emb_html.contains("visibility: visible;"),
+        "M-08d: embedded TooltipAnchor with default_index must be visible on Frame 1 SSR"
+    );
+    assert!(
+        !emb_html.contains("translate(210.00px,"),
+        "M-08d: embedded TooltipAnchor must resolve datum 0 anchor via default_anchors instead of plot center fallback; got:\n{emb_html}"
     );
 }

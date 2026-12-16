@@ -2,7 +2,9 @@
 //! `<Axis>`, `<Rule>`, `<Bars>`, `<Highlight>`, `<PointerOverlay>`,
 //! `<KeyboardHitLayer>`, and optional `<TooltipAnchor>`.
 
-use chartcore::{BarCornerMode, BarOrientation, ChartConfig, ChartDatum, Padding, StackMode};
+use chartcore::{
+    BarCornerMode, BarOrientation, ChartConfig, ChartDatum, LinearScale, Padding, StackMode,
+};
 use dioxus::prelude::*;
 
 use crate::charts::{
@@ -231,6 +233,38 @@ fn BarChartBody(props: BarChartBodyProps) -> Element {
         props.band_padding,
         band_padding_outer,
     );
+    let default_anchors = hit_spec.datum_anchors(&ctx.layout.read());
+    let has_above_marks = props.above_marks != VNode::empty();
+    let has_labels = props.show_labels || props.inside_label_source.is_some();
+    let series_opt_labels = series_opt.clone();
+
+    let (entry_anim, marks_extra_style) = if crosses_zero {
+        let layout = *ctx.layout.read();
+        let zero_scale = LinearScale::new(
+            domain,
+            if is_horizontal {
+                (layout.plot_x, layout.plot_x + layout.plot_width)
+            } else {
+                (layout.plot_y + layout.plot_height, layout.plot_y)
+            },
+        );
+        let zero_pos = zero_scale.map(0.0);
+        if is_horizontal {
+            (
+                "reveal-bar-x-zero",
+                Some(format!("transform-origin: {zero_pos:.2}px 50%;")),
+            )
+        } else {
+            (
+                "reveal-bar-y-zero",
+                Some(format!("transform-origin: 50% {zero_pos:.2}px;")),
+            )
+        }
+    } else if is_horizontal {
+        ("reveal-bar-x", None)
+    } else {
+        ("reveal-bar-y", None)
+    };
 
     rsx! {
         Svg {
@@ -276,8 +310,9 @@ fn BarChartBody(props: BarChartBodyProps) -> Element {
         }
         Svg {
             marks_overlay: true,
-            entry_animation: Some(if is_horizontal { "reveal-bar-x" } else { "reveal-bar-y" }),
+            entry_animation: Some(entry_anim),
             animate: props.animate,
+            extra_style: marks_extra_style,
             Bars {
                 series_keys: series_opt,
                 orientation: Some(props.orientation),
@@ -292,21 +327,47 @@ fn BarChartBody(props: BarChartBodyProps) -> Element {
                 padding_inner: props.band_padding,
                 padding_outer: band_padding_outer,
                 group_padding: props.group_padding,
-                show_labels: props.show_labels,
-                label_source: props.label_source,
-                label_format: props.y_tick_format,
-                label_offset: props.label_offset.unwrap_or(6.0),
-                label_color: props.label_color,
-                label_inherit_bar_color: props.label_inherit_bar_color,
-                inside_label_source: props.inside_label_source,
-                inside_label_color: props.inside_label_color,
+                show_labels: false,
+                inside_label_source: None,
             }
-            {props.above_marks}
+        }
+        if has_above_marks {
+            Svg {
+                static_overlay: true,
+                {props.above_marks}
+            }
+        }
+        if has_labels {
+            Svg {
+                marks_overlay: true,
+                entry_animation: Some("reveal-labels-400"),
+                animate: props.animate,
+                Bars {
+                    series_keys: series_opt_labels,
+                    orientation: Some(props.orientation),
+                    stack_mode: Some(props.stack_mode),
+                    corner_radius: props.bar_radius,
+                    corner_mode: props.corner_mode,
+                    padding_inner: props.band_padding,
+                    padding_outer: band_padding_outer,
+                    group_padding: props.group_padding,
+                    show_labels: props.show_labels,
+                    label_source: props.label_source,
+                    label_format: props.y_tick_format,
+                    label_offset: props.label_offset.unwrap_or(6.0),
+                    label_color: props.label_color,
+                    label_inherit_bar_color: props.label_inherit_bar_color,
+                    inside_label_source: props.inside_label_source,
+                    inside_label_color: props.inside_label_color,
+                    labels_only: true,
+                }
+            }
         }
         PointerOverlay { spec: hit_spec }
         KeyboardHitLayer { targets: kb_targets }
         if let Some(tooltip_el) = props.tooltip {
             TooltipAnchor {
+                default_anchors: Some(default_anchors),
                 {tooltip_el}
             }
         }

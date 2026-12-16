@@ -480,6 +480,16 @@ pub fn PointerOverlay(props: PointerOverlayProps) -> Element {
         _ => "cx-pointer-layer".to_owned(),
     };
 
+    let sync_anchors = props.spec.datum_anchors(&ctx.layout.read());
+    if ctx
+        .sync_datum_anchors
+        .try_peek()
+        .ok()
+        .is_none_or(|cur| *cur != sync_anchors)
+    {
+        ctx.sync_datum_anchors.set(sync_anchors);
+    }
+
     let spec_anchors = props.spec.clone();
     use_effect(use_reactive!(|(spec_anchors,)| {
         let layout = *ctx.layout.read();
@@ -682,6 +692,11 @@ pub struct TooltipAnchorProps {
     /// actively hovered or pinned.
     #[props(default)]
     pub default_index: Option<usize>,
+    /// Optional precomputed per-datum pixel-space anchors passed directly by a
+    /// chart shell so Frame 1 `default_index` resolution does not wait for
+    /// `PointerOverlay`'s `use_effect`.
+    #[props(default)]
+    pub default_anchors: Option<Vec<Option<ActiveAnchor>>>,
     /// Additional CSS classes appended to `"cx-tooltip-anchor"`.
     #[props(default, into)]
     pub class: Option<String>,
@@ -764,11 +779,17 @@ pub fn TooltipAnchor(props: TooltipAnchorProps) -> Element {
 
         let anchor = if using_default {
             let default_idx = effective_default.unwrap_or(0);
-            ctx.datum_anchors
-                .read()
-                .get(default_idx)
-                .copied()
-                .flatten()
+            props
+                .default_anchors
+                .as_deref()
+                .and_then(|anchors| anchors.get(default_idx).copied().flatten())
+                .or_else(|| ctx.datum_anchors.read().get(default_idx).copied().flatten())
+                .or_else(|| {
+                    ctx.sync_datum_anchors
+                        .try_peek()
+                        .ok()
+                        .and_then(|anchors| anchors.get(default_idx).copied().flatten())
+                })
                 .unwrap_or_else(|| {
                     ActiveAnchor::new(
                         layout.plot_x + layout.plot_width * 0.5,

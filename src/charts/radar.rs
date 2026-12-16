@@ -287,6 +287,9 @@ fn RadarChartBody(props: RadarChartBodyProps) -> Element {
         anchors,
     };
 
+    let default_anchors = hit_spec.datum_anchors(&ctx.layout.read());
+    let has_above_marks = props.above_marks != VNode::empty();
+
     let eff_show_rings = props.show_rings.unwrap_or(props.show_grid);
     let eff_show_spokes = props.show_spokes.unwrap_or(props.show_grid);
     let mount_bg_grid = eff_show_rings || eff_show_spokes || props.show_labels;
@@ -332,29 +335,35 @@ fn RadarChartBody(props: RadarChartBodyProps) -> Element {
                 show_dots: props.show_dots,
                 dot_radius: props.dot_radius,
             }
-            if props.show_radius_axis {
-                RadarGrid {
-                    levels: props.grid_levels,
-                    shape: props.grid_shape,
-                    cx: Some(cx),
-                    cy: Some(cy),
-                    max_radius: Some(max_radius),
-                    max_value: effective_max,
-                    show_rings: false,
-                    show_spokes: false,
-                    show_labels: false,
-                    show_radius_axis: true,
-                    radius_axis_angle_deg: props.radius_axis_angle_deg,
-                    radius_axis_color: props.radius_axis_color,
-                    radius_axis_include_zero: true,
+        }
+        if props.show_radius_axis || has_above_marks {
+            Svg {
+                static_overlay: true,
+                if props.show_radius_axis {
+                    RadarGrid {
+                        levels: props.grid_levels,
+                        shape: props.grid_shape,
+                        cx: Some(cx),
+                        cy: Some(cy),
+                        max_radius: Some(max_radius),
+                        max_value: effective_max,
+                        show_rings: false,
+                        show_spokes: false,
+                        show_labels: false,
+                        show_radius_axis: true,
+                        radius_axis_angle_deg: props.radius_axis_angle_deg,
+                        radius_axis_color: props.radius_axis_color,
+                        radius_axis_include_zero: true,
+                    }
                 }
+                {props.above_marks}
             }
-            {props.above_marks}
         }
         PointerOverlay { spec: hit_spec }
         KeyboardHitLayer { targets: kb_targets }
         if let Some(tooltip_el) = props.tooltip {
             TooltipAnchor {
+                default_anchors: Some(default_anchors),
                 {tooltip_el}
             }
         }

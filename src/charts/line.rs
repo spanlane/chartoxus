@@ -155,6 +155,7 @@ pub struct LineChartProps {
 #[derive(Props, Clone, PartialEq)]
 struct LineChartBodyProps {
     series: Vec<String>,
+    reversed: bool,
     curve: CurveKind,
     show_dots: bool,
     dot_radius: f64,
@@ -202,10 +203,19 @@ fn LineChartBody(props: LineChartBodyProps) -> Element {
     let dash = grid_dasharray(props.grid_dashed);
     let (hit_spec, kb_targets) =
         build_cartesian_interaction(&ctx, &resolved_series, false, 0.2, 0.1);
+    let default_anchors = hit_spec.datum_anchors(&ctx.layout.read());
+    let has_above_marks = props.above_marks != VNode::empty();
 
     let points_owns_dots = props.show_dots || props.dot_renderer.is_some();
-    let mount_points = points_owns_dots || props.show_labels;
+    let mount_static_points =
+        points_owns_dots || (props.show_active_dot && ctx.active_index().is_some());
+    let entry_anim = if props.reversed {
+        "reveal-x-reverse"
+    } else {
+        "reveal-x"
+    };
     let series_opt_pts = series_opt.clone();
+    let series_opt_labels = series_opt.clone();
 
     rsx! {
         Svg {
@@ -249,40 +259,60 @@ fn LineChartBody(props: LineChartBodyProps) -> Element {
         }
         Svg {
             marks_overlay: true,
-            entry_animation: Some("reveal-x"),
+            entry_animation: Some(entry_anim),
             animate: props.animate,
             Spline {
                 series_keys: series_opt,
                 curve: props.curve,
                 stroke_width: props.stroke_width,
                 show_dots: false,
-                show_active_dot: props.show_active_dot && !points_owns_dots,
+                show_active_dot: false,
                 dot_radius: props.dot_radius,
                 active_dot_radius: props.active_dot_radius,
             }
-            if mount_points {
+        }
+        if has_above_marks || mount_static_points {
+            Svg {
+                static_overlay: true,
+                if mount_static_points {
+                    Points {
+                        series_keys: series_opt_pts,
+                        radius: props.dot_radius,
+                        active_dot_radius: props.active_dot_radius,
+                        show_dots: points_owns_dots,
+                        show_active_dot: props.show_active_dot,
+                        dot_stroke_width: props.dot_stroke_width,
+                        dot_stroke_color: props.dot_stroke_color,
+                        use_datum_colors: props.use_datum_colors_for_dots,
+                        dot_renderer: props.dot_renderer,
+                        show_labels: false,
+                    }
+                }
+                {props.above_marks}
+            }
+        }
+        if props.show_labels {
+            Svg {
+                marks_overlay: true,
+                entry_animation: Some("reveal-labels-1500"),
+                animate: props.animate,
                 Points {
-                    series_keys: series_opt_pts,
+                    series_keys: series_opt_labels,
                     radius: props.dot_radius,
-                    active_dot_radius: props.active_dot_radius,
-                    show_dots: points_owns_dots,
-                    show_active_dot: props.show_active_dot,
-                    dot_stroke_width: props.dot_stroke_width,
-                    dot_stroke_color: props.dot_stroke_color,
-                    use_datum_colors: props.use_datum_colors_for_dots,
-                    dot_renderer: props.dot_renderer,
-                    show_labels: props.show_labels,
+                    show_dots: false,
+                    show_active_dot: false,
+                    show_labels: true,
                     label_source: props.label_source,
                     label_offset: props.label_offset,
                     label_format: props.label_format,
                 }
             }
-            {props.above_marks}
         }
         PointerOverlay { spec: hit_spec }
         KeyboardHitLayer { targets: kb_targets }
         if let Some(tooltip_el) = props.tooltip {
             TooltipAnchor {
+                default_anchors: Some(default_anchors),
                 {tooltip_el}
             }
         }
@@ -315,6 +345,7 @@ pub fn LineChart(props: LineChartProps) -> Element {
             attributes: with_default_slot(props.attributes, "chart-line"),
             LineChartBody {
                 series: props.series,
+                reversed: props.reversed,
                 curve,
                 show_dots: props.show_dots,
                 dot_radius: props.dot_radius,

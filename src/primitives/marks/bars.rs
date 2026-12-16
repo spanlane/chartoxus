@@ -95,6 +95,11 @@ pub struct BarsProps {
     /// Optional CSS color for inside bar labels (defaults to `"var(--background, #ffffff)"`).
     #[props(default, into)]
     pub inside_label_color: Option<String>,
+    /// When `true`, renders ONLY inside/outer bar labels inside
+    /// `<g data-chart-bar-labels>` without bar paths, active strokes, or
+    /// `data-chart-bars` wrapper.
+    #[props(default)]
+    pub labels_only: bool,
     /// Additional CSS classes appended to `"cx-bars"`.
     #[props(default, into)]
     pub class: Option<String>,
@@ -107,6 +112,9 @@ pub fn Bars(props: BarsProps) -> Element {
     let dataset = ctx.dataset.read();
     let series_keys = resolve_mark_series_keys(&ctx, props.series_keys.as_deref());
     if dataset.is_empty() || series_keys.is_empty() {
+        return rsx! {};
+    }
+    if props.labels_only && !props.show_labels && props.inside_label_source.is_none() {
         return rsx! {};
     }
 
@@ -151,6 +159,156 @@ pub fn Bars(props: BarsProps) -> Element {
         .inside_label_color
         .as_deref()
         .unwrap_or("var(--background, #ffffff)");
+
+    if props.labels_only {
+        let label_group_class = merge_class("cx-bar-labels", props.class.as_deref());
+        return rsx! {
+            g {
+                "data-chart-bar-labels": "",
+                class: "{label_group_class}",
+                for bar in bars.iter() {
+                    if !bar.path.is_empty() {
+                        {
+                            let color = resolve_mark_color(
+                                &bar.series_key,
+                                bar.series_index,
+                                bar.color.as_deref(),
+                            );
+                            let key = format!("bar-label-{}-{}", bar.series_index, bar.row_index);
+                            let is_negative = bar.value < 0.0
+                                || (bar.interval.0 < 0.0 && bar.interval.1 <= 0.0)
+                                || bar.interval.1 < bar.interval.0;
+
+                            let format_label = |src: BarLabelSource| -> String {
+                                match src {
+                                    BarLabelSource::Value => {
+                                        format_axis_tick(bar.value, &props.label_format)
+                                    }
+                                    BarLabelSource::Category => dataset
+                                        .rows
+                                        .get(bar.row_index)
+                                        .map(|r| r.label.clone())
+                                        .unwrap_or_default(),
+                                }
+                            };
+
+                            let label_el = if props.show_labels {
+                                let label_text = format_label(props.label_source);
+                                let (lx, ly, anchor, baseline) = match (orientation, is_negative) {
+                                    (BarOrientation::Vertical, false) => (
+                                        bar.x + bar.width * 0.5,
+                                        bar.y - label_offset,
+                                        "middle",
+                                        "auto",
+                                    ),
+                                    (BarOrientation::Vertical, true) => (
+                                        bar.x + bar.width * 0.5,
+                                        bar.y + bar.height + label_offset + 10.0,
+                                        "middle",
+                                        "auto",
+                                    ),
+                                    (BarOrientation::Horizontal, false) => (
+                                        bar.x + bar.width + label_offset,
+                                        bar.y + bar.height * 0.5,
+                                        "start",
+                                        "central",
+                                    ),
+                                    (BarOrientation::Horizontal, true) => (
+                                        bar.x - label_offset,
+                                        bar.y + bar.height * 0.5,
+                                        "end",
+                                        "central",
+                                    ),
+                                };
+                                let effective_label_color =
+                                    if let Some(ref explicit) = explicit_label_color {
+                                        explicit.as_str()
+                                    } else if props.label_inherit_bar_color {
+                                        color.as_str()
+                                    } else {
+                                        "var(--foreground, #111827)"
+                                    };
+                                let label_style = format!("color: {effective_label_color};");
+                                Some(rsx! {
+                                    text {
+                                        "data-chart-bar-label": "",
+                                        "data-series": "{bar.series_key}",
+                                        "data-index": "{bar.row_index}",
+                                        class: "cx-bar-label",
+                                        x: "{lx:.2}",
+                                        y: "{ly:.2}",
+                                        text_anchor: "{anchor}",
+                                        dominant_baseline: "{baseline}",
+                                        font_size: "12",
+                                        style: "{label_style}",
+                                        fill: "currentColor",
+                                        "{label_text}"
+                                    }
+                                })
+                            } else {
+                                None
+                            };
+
+                            let inside_label_el = props.inside_label_source.map(|src| {
+                                let label_text = format_label(src);
+                                let (lx, ly, anchor, baseline) = match (orientation, is_negative) {
+                                    (BarOrientation::Horizontal, false) => (
+                                        bar.x + 8.0,
+                                        bar.y + bar.height * 0.5,
+                                        "start",
+                                        "central",
+                                    ),
+                                    (BarOrientation::Horizontal, true) => (
+                                        bar.x + bar.width - 8.0,
+                                        bar.y + bar.height * 0.5,
+                                        "end",
+                                        "central",
+                                    ),
+                                    (BarOrientation::Vertical, false) => (
+                                        bar.x + bar.width * 0.5,
+                                        bar.y + 14.0,
+                                        "middle",
+                                        "central",
+                                    ),
+                                    (BarOrientation::Vertical, true) => (
+                                        bar.x + bar.width * 0.5,
+                                        bar.y + bar.height - 14.0,
+                                        "middle",
+                                        "central",
+                                    ),
+                                };
+                                let inside_style = format!("color: {inside_label_color};");
+                                rsx! {
+                                    text {
+                                        "data-chart-bar-inside-label": "",
+                                        "data-series": "{bar.series_key}",
+                                        "data-index": "{bar.row_index}",
+                                        class: "cx-bar-inside-label",
+                                        x: "{lx:.2}",
+                                        y: "{ly:.2}",
+                                        text_anchor: "{anchor}",
+                                        dominant_baseline: "{baseline}",
+                                        font_size: "12",
+                                        style: "{inside_style}",
+                                        fill: "currentColor",
+                                        "{label_text}"
+                                    }
+                                }
+                            });
+
+                            rsx! {
+                                g {
+                                    key: "{key}",
+                                    {inside_label_el}
+                                    {label_el}
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+    }
 
     rsx! {
         g {

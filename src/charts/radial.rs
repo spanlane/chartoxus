@@ -195,7 +195,15 @@ fn radial_entry_animation(start_angle: f64, end_angle: f64) -> &'static str {
     }
     let norm = start_angle.rem_euclid(360.0);
     if (135.0..225.0).contains(&norm) {
-        "reveal-radial-ccw-bottom"
+        return "reveal-radial-ccw-bottom";
+    }
+    let span = (start_angle - end_angle).abs();
+    if span <= 105.0 {
+        "reveal-radial-ccw-100"
+    } else if span <= 185.0 {
+        "reveal-radial-ccw-180"
+    } else if span <= 255.0 {
+        "reveal-radial-ccw-250"
     } else {
         "reveal-radial-ccw"
     }
@@ -527,6 +535,9 @@ fn RadialChartBody(props: RadialChartBodyProps) -> Element {
         .filter(|s| !s.trim().is_empty())
         .unwrap_or("2%");
 
+    let default_anchors = hit_spec.datum_anchors(&ctx.layout.read());
+    let has_above_marks = props.above_marks != VNode::empty();
+
     rsx! {
         Svg {
             if props.show_grid && (!grid_radii.is_empty() || !grid_spokes.is_empty()) {
@@ -563,6 +574,40 @@ fn RadialChartBody(props: RadialChartBodyProps) -> Element {
                     }
                 }
             }
+            if props.show_track && !bars.is_empty() {
+                g {
+                    "data-chart-radial-tracks": "",
+                    class: "cx-radial-tracks",
+                    for (idx, bar) in bars.iter().enumerate() {
+                        if !props.stacked || idx == 0 {
+                            Arc {
+                                key: "radial-track-{bar.row_index}-{idx}",
+                                cx: Some(cx),
+                                cy: Some(cy),
+                                inner_radius: bar.inner_radius,
+                                outer_radius: bar.outer_radius,
+                                start_angle_deg: bar.start_angle.to_degrees(),
+                                end_angle_deg: bar.end_angle.to_degrees(),
+                                corner_radius,
+                                show_track: true,
+                                track_only: true,
+                                track_start_angle_deg: Some(if props.full_track {
+                                    0.0
+                                } else {
+                                    bar.track_start_angle.to_degrees()
+                                }),
+                                track_end_angle_deg: Some(if props.full_track {
+                                    360.0
+                                } else {
+                                    bar.track_end_angle.to_degrees()
+                                }),
+                                track_inner_radius: props.track_inner_radius,
+                                track_outer_radius: props.track_outer_radius,
+                            }
+                        }
+                    }
+                }
+            }
             {props.below_marks}
         }
         Svg {
@@ -583,25 +628,24 @@ fn RadialChartBody(props: RadialChartBodyProps) -> Element {
                         end_angle_deg: bar.end_angle.to_degrees(),
                         corner_radius,
                         color: bar_colors[idx].clone(),
-                        show_track: props.show_track && (!props.stacked || idx == 0),
-                        track_start_angle_deg: Some(if props.full_track {
-                            0.0
-                        } else {
-                            bar.track_start_angle.to_degrees()
-                        }),
-                        track_end_angle_deg: Some(if props.full_track {
-                            360.0
-                        } else {
-                            bar.track_end_angle.to_degrees()
-                        }),
-                        track_inner_radius: props.track_inner_radius,
-                        track_outer_radius: props.track_outer_radius,
+                        show_track: false,
                         stroke_width: props.stroke_width,
                         stroke_color: props.stroke_color.clone(),
                     }
                 }
             }
-            if !label_arcs.is_empty() {
+        }
+        if has_above_marks {
+            Svg {
+                static_overlay: true,
+                {props.above_marks}
+            }
+        }
+        if !label_arcs.is_empty() {
+            Svg {
+                marks_overlay: true,
+                entry_animation: Some("reveal-labels-1500"),
+                animate: props.animate,
                 defs {
                     for (path_id, d, _) in label_arcs.iter() {
                         path {
@@ -632,12 +676,12 @@ fn RadialChartBody(props: RadialChartBodyProps) -> Element {
                     }
                 }
             }
-            {props.above_marks}
         }
         PointerOverlay { spec: hit_spec }
         KeyboardHitLayer { targets: kb_targets }
         if let Some(tooltip_el) = props.tooltip {
             TooltipAnchor {
+                default_anchors: Some(default_anchors),
                 {tooltip_el}
             }
         }

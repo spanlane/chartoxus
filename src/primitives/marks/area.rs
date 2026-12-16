@@ -64,6 +64,11 @@ pub struct AreaProps {
     /// Renders a translucent outer halo ring around the active dot when `true` (default `false`).
     #[props(default)]
     pub show_active_halo: bool,
+    /// When `true`, renders ONLY the active dot/halo layer inside
+    /// `<g data-chart-area-active>` without gradient `<defs>`, area fill/stroke,
+    /// static dots, or `data-chart-areas` wrapper.
+    #[props(default)]
+    pub active_dot_only: bool,
     /// When `true`, aligns category coordinates with `<Bars>` band centers.
     #[props(default)]
     pub band_aligned: bool,
@@ -90,6 +95,11 @@ pub fn Area(props: AreaProps) -> Element {
     let stack_mode = props.stack_mode.unwrap_or_else(|| *ctx.stack_mode.read());
     let active_series = ctx.active_series();
     let active_index = ctx.active_index();
+    if props.active_dot_only
+        && (active_index.is_none() || (!props.show_active_dot && !props.show_active_halo))
+    {
+        return rsx! {};
+    }
     let value_scale = ctx.linear_value_scale();
 
     let band_scale = props
@@ -133,11 +143,93 @@ pub fn Area(props: AreaProps) -> Element {
         })
         .collect();
 
+    if props.active_dot_only {
+        let active_group_class = merge_class("cx-area-active", props.class.as_deref());
+        let Some(act_idx) = active_index else {
+            return rsx! {};
+        };
+        return rsx! {
+            g {
+                "data-chart-area-active": "",
+                class: "{active_group_class}",
+                for (series_idx, series_key, color, _grad_id) in series_entries.iter() {
+                    {
+                        let cat = resolve_category_coord(
+                            act_idx,
+                            band_scale.as_ref(),
+                            point_scale.as_ref(),
+                        );
+                        let interval = stack.interval(series_key, act_idx);
+                        if let (Some(cat_coord), Some((_, y1))) = (cat, interval)
+                            && let Some((ax, ay)) =
+                                cartesian_point(orientation, cat_coord, y1, &value_scale)
+                            && ax.is_finite()
+                            && ay.is_finite()
+                        {
+                            let style = format!("color: {color};");
+                            let opacity = resolve_series_opacity(
+                                active_series.as_deref(),
+                                series_key,
+                                props.dimmed_opacity,
+                            );
+                            let dom_key = format!("area-active-{series_idx}-{series_key}");
+                            rsx! {
+                                g {
+                                    key: "{dom_key}",
+                                    style: "{style}",
+                                    opacity: "{opacity}",
+                                    if props.show_active_halo {
+                                        g {
+                                            "data-chart-active-halo": "",
+                                            "data-series": "{series_key}",
+                                            "data-index": "{act_idx}",
+                                            class: "cx-active-halo",
+                                            circle {
+                                                "data-chart-active-halo-ring": "",
+                                                cx: "{ax:.2}",
+                                                cy: "{ay:.2}",
+                                                r: "{halo_outer_r:.2}",
+                                                fill: "currentColor",
+                                                fill_opacity: "0.22",
+                                            }
+                                            circle {
+                                                "data-chart-active-dot": "",
+                                                cx: "{ax:.2}",
+                                                cy: "{ay:.2}",
+                                                r: "{halo_inner_r:.2}",
+                                                fill: "currentColor",
+                                                stroke: "none",
+                                            }
+                                        }
+                                    } else {
+                                        circle {
+                                            "data-chart-active-dot": "",
+                                            "data-series": "{series_key}",
+                                            "data-index": "{act_idx}",
+                                            class: "cx-active-dot",
+                                            cx: "{ax:.2}",
+                                            cy: "{ay:.2}",
+                                            r: "{halo_inner_r:.2}",
+                                            fill: "currentColor",
+                                            stroke: "none",
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            rsx! {}
+                        }
+                    }
+                }
+            }
+        };
+    }
+
     rsx! {
         g {
             "data-chart-areas": "",
             class: "{group_class}",
-            if props.gradient {
+            if props.gradient && !props.active_dot_only {
                 defs {
                     for (idx, _key, color, grad_id) in series_entries.iter() {
                         SeriesLinearGradient {

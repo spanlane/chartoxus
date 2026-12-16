@@ -18,12 +18,30 @@ pub const CHARTOXUS_ANIMATION_CSS: &str = r#"@keyframes cx-reveal-x {
   }
 }
 
+@keyframes cx-reveal-x-reverse {
+  from {
+    clip-path: inset(0 0 0 100%);
+  }
+  to {
+    clip-path: inset(0 0 0 0);
+  }
+}
+
 @keyframes cx-reveal-bar-x {
   from {
     clip-path: inset(0 100% 0 0);
   }
   to {
     clip-path: inset(0 0 0 0);
+  }
+}
+
+@keyframes cx-reveal-bar-x-zero {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
   }
 }
 
@@ -36,14 +54,21 @@ pub const CHARTOXUS_ANIMATION_CSS: &str = r#"@keyframes cx-reveal-x {
   }
 }
 
+@keyframes cx-reveal-bar-y-zero {
+  from {
+    transform: scaleY(0);
+  }
+  to {
+    transform: scaleY(1);
+  }
+}
+
 @keyframes cx-reveal-radar {
   from {
     transform: scale(0);
-    opacity: 0;
   }
   to {
     transform: scale(1);
-    opacity: 1;
   }
 }
 
@@ -245,16 +270,175 @@ pub const CHARTOXUS_ANIMATION_CSS: &str = r#"@keyframes cx-reveal-x {
   }
 }
 
+@keyframes cx-reveal-sweep-ccw-100 {
+  0% {
+    clip-path: polygon(50% 50%, 150% 50%, 150% 50%, 150% 50%, 150% 50%, 150% 50%, 150% 50%);
+  }
+  12.47% {
+    clip-path: polygon(50% 50%, 150% 50%, 150% 23.2%, 150% 23.2%, 150% 23.2%, 150% 23.2%, 150% 23.2%);
+  }
+  19.01% {
+    clip-path: polygon(50% 50%, 150% 50%, 150% -7.7%, 150% -7.7%, 150% -7.7%, 150% -7.7%, 150% -7.7%);
+  }
+  25.03% {
+    clip-path: polygon(50% 50%, 150% 50%, 150% -50%, 150% -50%, 150% -50%, 150% -50%, 150% -50%);
+  }
+  35.53% {
+    clip-path: polygon(50% 50%, 150% 50%, 150% -50%, 91.4% -50%, 91.4% -50%, 91.4% -50%, 91.4% -50%);
+  }
+  51.64% {
+    clip-path: polygon(50% 50%, 150% 50%, 150% -50%, 50% -50%, 50% -50%, 50% -50%, 50% -50%);
+  }
+  70.00% {
+    clip-path: polygon(50% 50%, 150% 50%, 150% -50%, 26% -50%, 26% -50%, 26% -50%, 26% -50%);
+  }
+  80.00% {
+    clip-path: polygon(50% 50%, 150% 50%, 150% -50%, 18.8% -50%, 18.8% -50%, 18.8% -50%, 18.8% -50%);
+  }
+  88.00% {
+    clip-path: polygon(50% 50%, 150% 50%, 150% -50%, 15.4% -50%, 15.4% -50%, 15.4% -50%, 15.4% -50%);
+  }
+  95.00% {
+    clip-path: polygon(50% 50%, 150% 50%, 150% -50%, 13.9% -50%, 13.9% -50%, 13.9% -50%, 13.9% -50%);
+  }
+  100% {
+    clip-path: polygon(50% 50%, 150% 50%, 150% -50%, 13.6% -50%, 13.6% -50%, 13.6% -50%, 13.6% -50%);
+  }
+}
+
+@keyframes cx-reveal-sweep-ccw-180 {
+  0% {
+    clip-path: polygon(50% 50%, 150% 50%, 150% 50%, 150% 50%, 150% 50%, 150% 50%, 150% 50%);
+  }
+  8.93% {
+    clip-path: polygon(50% 50%, 150% 50%, 150% 23.2%, 150% 23.2%, 150% 23.2%, 150% 23.2%, 150% 23.2%);
+  }
+  13.62% {
+    clip-path: polygon(50% 50%, 150% 50%, 150% -7.7%, 150% -7.7%, 150% -7.7%, 150% -7.7%, 150% -7.7%);
+  }
+  17.41% {
+    clip-path: polygon(50% 50%, 150% 50%, 150% -50%, 150% -50%, 150% -50%, 150% -50%, 150% -50%);
+  }
+  22.63% {
+    clip-path: polygon(50% 50%, 150% 50%, 150% -50%, 91.4% -50%, 91.4% -50%, 91.4% -50%, 91.4% -50%);
+  }
+  28.04% {
+    clip-path: polygon(50% 50%, 150% 50%, 150% -50%, 50% -50%, 50% -50%, 50% -50%, 50% -50%);
+  }
+  34.26% {
+    clip-path: polygon(50% 50%, 150% 50%, 150% -50%, 8.6% -50%, 8.6% -50%, 8.6% -50%, 8.6% -50%);
+  }
+  42.03% {
+    clip-path: polygon(50% 50%, 150% 50%, 150% -50%, -50% -50%, -50% -50%, -50% -50%, -50% -50%);
+  }
+  52.81% {
+    clip-path: polygon(50% 50%, 150% 50%, 150% -50%, -50% -50%, -50% 8.6%, -50% 8.6%, -50% 8.6%);
+  }
+  70.00% {
+    clip-path: polygon(50% 50%, 150% 50%, 150% -50%, -50% -50%, -50% 47.8%, -50% 47.8%, -50% 47.8%);
+  }
+  80.00% {
+    clip-path: polygon(50% 50%, 150% 50%, 150% -50%, -50% -50%, -50% 59.4%, -50% 59.4%, -50% 59.4%);
+  }
+  88.00% {
+    clip-path: polygon(50% 50%, 150% 50%, 150% -50%, -50% -50%, -50% 64.8%, -50% 64.8%, -50% 64.8%);
+  }
+  95.00% {
+    clip-path: polygon(50% 50%, 150% 50%, 150% -50%, -50% -50%, -50% 67.2%, -50% 67.2%, -50% 67.2%);
+  }
+  100% {
+    clip-path: polygon(50% 50%, 150% 50%, 150% -50%, -50% -50%, -50% 67.6%, -50% 67.6%, -50% 67.6%);
+  }
+}
+
+@keyframes cx-reveal-sweep-ccw-250 {
+  0% {
+    clip-path: polygon(50% 50%, 150% 50%, 150% 50%, 150% 50%, 150% 50%, 150% 50%, 150% 50%);
+  }
+  7.31% {
+    clip-path: polygon(50% 50%, 150% 50%, 150% 23.2%, 150% 23.2%, 150% 23.2%, 150% 23.2%, 150% 23.2%);
+  }
+  11.28% {
+    clip-path: polygon(50% 50%, 150% 50%, 150% -7.7%, 150% -7.7%, 150% -7.7%, 150% -7.7%, 150% -7.7%);
+  }
+  14.39% {
+    clip-path: polygon(50% 50%, 150% 50%, 150% -50%, 150% -50%, 150% -50%, 150% -50%, 150% -50%);
+  }
+  18.43% {
+    clip-path: polygon(50% 50%, 150% 50%, 150% -50%, 91.4% -50%, 91.4% -50%, 91.4% -50%, 91.4% -50%);
+  }
+  22.23% {
+    clip-path: polygon(50% 50%, 150% 50%, 150% -50%, 50% -50%, 50% -50%, 50% -50%, 50% -50%);
+  }
+  26.11% {
+    clip-path: polygon(50% 50%, 150% 50%, 150% -50%, 8.6% -50%, 8.6% -50%, 8.6% -50%, 8.6% -50%);
+  }
+  30.30% {
+    clip-path: polygon(50% 50%, 150% 50%, 150% -50%, -50% -50%, -50% -50%, -50% -50%, -50% -50%);
+  }
+  35.06% {
+    clip-path: polygon(50% 50%, 150% 50%, 150% -50%, -50% -50%, -50% 8.6%, -50% 8.6%, -50% 8.6%);
+  }
+  40.69% {
+    clip-path: polygon(50% 50%, 150% 50%, 150% -50%, -50% -50%, -50% 50%, -50% 50%, -50% 50%);
+  }
+  47.73% {
+    clip-path: polygon(50% 50%, 150% 50%, 150% -50%, -50% -50%, -50% 91.4%, -50% 91.4%, -50% 91.4%);
+  }
+  57.23% {
+    clip-path: polygon(50% 50%, 150% 50%, 150% -50%, -50% -50%, -50% 150%, -50% 150%, -50% 150%);
+  }
+  70.00% {
+    clip-path: polygon(50% 50%, 150% 50%, 150% -50%, -50% -50%, -50% 150%, 2.5% 150%, 2.5% 150%);
+  }
+  72.68% {
+    clip-path: polygon(50% 50%, 150% 50%, 150% -50%, -50% -50%, -50% 150%, 8.6% 150%, 8.6% 150%);
+  }
+  80.00% {
+    clip-path: polygon(50% 50%, 150% 50%, 150% -50%, -50% -50%, -50% 150%, 20.7% 150%, 20.7% 150%);
+  }
+  88.00% {
+    clip-path: polygon(50% 50%, 150% 50%, 150% -50%, -50% -50%, -50% 150%, 28.5% 150%, 28.5% 150%);
+  }
+  95.00% {
+    clip-path: polygon(50% 50%, 150% 50%, 150% -50%, -50% -50%, -50% 150%, 31.7% 150%, 31.7% 150%);
+  }
+  100% {
+    clip-path: polygon(50% 50%, 150% 50%, 150% -50%, -50% -50%, -50% 150%, 32.4% 150%, 32.4% 150%);
+  }
+}
+
+@keyframes cx-reveal-labels {
+  0%, 99.9% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
 [data-chart-marks-layer][data-chart-animate="true"][data-chart-entry="reveal-x"] {
   animation: cx-reveal-x 1500ms ease 0ms backwards;
+}
+
+[data-chart-marks-layer][data-chart-animate="true"][data-chart-entry="reveal-x-reverse"] {
+  animation: cx-reveal-x-reverse 1500ms ease 0ms backwards;
 }
 
 [data-chart-marks-layer][data-chart-animate="true"][data-chart-entry="reveal-bar-x"] {
   animation: cx-reveal-bar-x 400ms ease 0ms backwards;
 }
 
+[data-chart-marks-layer][data-chart-animate="true"][data-chart-entry="reveal-bar-x-zero"] {
+  animation: cx-reveal-bar-x-zero 400ms ease 0ms backwards;
+}
+
 [data-chart-marks-layer][data-chart-animate="true"][data-chart-entry="reveal-bar-y"] {
   animation: cx-reveal-bar-y 400ms ease 0ms backwards;
+}
+
+[data-chart-marks-layer][data-chart-animate="true"][data-chart-entry="reveal-bar-y-zero"] {
+  animation: cx-reveal-bar-y-zero 400ms ease 0ms backwards;
 }
 
 [data-chart-marks-layer][data-chart-animate="true"][data-chart-entry="reveal-radar"] {
@@ -282,6 +466,30 @@ pub const CHARTOXUS_ANIMATION_CSS: &str = r#"@keyframes cx-reveal-x {
   animation: cx-reveal-sweep-ccw-bottom 1500ms linear 0ms backwards;
 }
 
+[data-chart-marks-layer][data-chart-animate="true"][data-chart-entry="reveal-radial-ccw-100"] {
+  animation: cx-reveal-sweep-ccw-100 1500ms linear 0ms backwards;
+}
+
+[data-chart-marks-layer][data-chart-animate="true"][data-chart-entry="reveal-radial-ccw-180"] {
+  animation: cx-reveal-sweep-ccw-180 1500ms linear 0ms backwards;
+}
+
+[data-chart-marks-layer][data-chart-animate="true"][data-chart-entry="reveal-radial-ccw-250"] {
+  animation: cx-reveal-sweep-ccw-250 1500ms linear 0ms backwards;
+}
+
+[data-chart-marks-layer][data-chart-animate="true"][data-chart-entry="reveal-labels-400"] {
+  animation: cx-reveal-labels 400ms linear 0ms backwards;
+}
+
+[data-chart-marks-layer][data-chart-animate="true"][data-chart-entry="reveal-labels-1500"] {
+  animation: cx-reveal-labels 1500ms linear 0ms backwards;
+}
+
+[data-chart-marks-layer][data-chart-animate="true"][data-chart-entry="reveal-labels-1900"] {
+  animation: cx-reveal-labels 1900ms linear 0ms backwards;
+}
+
 @media (prefers-reduced-motion: reduce) {
   [data-chart-marks-layer][data-chart-entry] {
     animation: none;
@@ -300,9 +508,21 @@ pub struct SvgProps {
     /// CSS entry transitions.
     #[props(default)]
     pub marks_overlay: bool,
-    /// Optional entry animation preset (`"reveal-x"`, `"reveal-bar-x"`, `"reveal-bar-y"`,
+    /// When `true` (and `marks_overlay == false`), wraps `<svg data-chart-static-svg>`
+    /// inside an absolutely positioned HTML `<div data-chart-static-layer>` overlay
+    /// painted above animated marks with zero entry animation.
+    #[props(default)]
+    pub static_overlay: bool,
+    /// Optional extra inline CSS declarations appended to the overlay wrapper
+    /// `style` attribute (for example, `transform-origin` on diverging bar layers).
+    #[props(default, into)]
+    pub extra_style: Option<String>,
+    /// Optional entry animation preset (`"reveal-x"`, `"reveal-x-reverse"`,
+    /// `"reveal-bar-x"`, `"reveal-bar-x-zero"`, `"reveal-bar-y"`, `"reveal-bar-y-zero"`,
     /// `"reveal-radar"`, `"reveal-pie"`, `"reveal-pie-ccw"`, `"reveal-radial"`,
-    /// `"reveal-radial-ccw"`, `"reveal-radial-ccw-bottom"`).
+    /// `"reveal-radial-ccw"`, `"reveal-radial-ccw-bottom"`, `"reveal-radial-ccw-100"`,
+    /// `"reveal-radial-ccw-180"`, `"reveal-radial-ccw-250"`, `"reveal-labels-400"`,
+    /// `"reveal-labels-1500"`, `"reveal-labels-1900"`).
     #[props(default)]
     pub entry_animation: Option<&'static str>,
     /// Enables the entry animation when `marks_overlay == true` (default `true`).
@@ -335,6 +555,14 @@ pub fn Svg(props: SvgProps) -> Element {
             _ => "cx-svg cx-marks-svg".to_owned(),
         };
         let animate_attr = if props.animate { "true" } else { "false" };
+        let layer_style = match props.extra_style.as_deref().map(str::trim) {
+            Some(extra) if !extra.is_empty() => {
+                format!(
+                    "position: absolute; inset: 0; pointer-events: none; overflow: visible; {extra}"
+                )
+            }
+            _ => "position: absolute; inset: 0; pointer-events: none; overflow: visible;".to_owned(),
+        };
 
         return rsx! {
             div {
@@ -342,11 +570,47 @@ pub fn Svg(props: SvgProps) -> Element {
                 "data-chart-entry": props.entry_animation,
                 "data-chart-animate": "{animate_attr}",
                 class: "cx-marks-layer",
-                style: "position: absolute; inset: 0; pointer-events: none; overflow: visible;",
+                style: "{layer_style}",
                 svg {
                     "data-chart-svg": "",
                     "data-chart-marks-svg": "",
                     class: "{marks_svg_class}",
+                    view_box: "{view_box}",
+                    width: "100%",
+                    height: "100%",
+                    style: "display: block; width: 100%; height: 100%; overflow: visible;",
+                    defs {
+                        {props.defs}
+                    }
+                    {props.children}
+                }
+            }
+        };
+    }
+
+    if props.static_overlay {
+        let static_svg_class = match props.class.as_deref() {
+            Some(extra) if !extra.trim().is_empty() => format!("cx-svg cx-static-svg {extra}"),
+            _ => "cx-svg cx-static-svg".to_owned(),
+        };
+        let layer_style = match props.extra_style.as_deref().map(str::trim) {
+            Some(extra) if !extra.is_empty() => {
+                format!(
+                    "position: absolute; inset: 0; pointer-events: none; overflow: visible; {extra}"
+                )
+            }
+            _ => "position: absolute; inset: 0; pointer-events: none; overflow: visible;".to_owned(),
+        };
+
+        return rsx! {
+            div {
+                "data-chart-static-layer": "",
+                class: "cx-static-layer",
+                style: "{layer_style}",
+                svg {
+                    "data-chart-svg": "",
+                    "data-chart-static-svg": "",
+                    class: "{static_svg_class}",
                     view_box: "{view_box}",
                     width: "100%",
                     height: "100%",
