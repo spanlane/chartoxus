@@ -2,7 +2,8 @@
 //! structural [`AxisTickFormat`].
 
 use chartcore::{
-    BarOrientation, ChartConfig, ChartDataset, TextAnchor, compute_x_tick_placements_for_positions,
+    BarOrientation, ChartConfig, ChartDataset, TextAnchor, XTickPlacement,
+    compute_visible_x_tick_indices_preserve_end, compute_x_tick_placements_for_positions,
     compute_x_tick_placements_oriented, format_chart_number, format_compact_number,
     format_utc_timestamp,
 };
@@ -157,6 +158,11 @@ pub struct AxisProps {
     /// inside the plot bounds.
     #[props(default = true)]
     pub edge_clamp: bool,
+    /// When `true`, selects visible horizontal ticks by walking backward from
+    /// the last tick (`Recharts` `preserveEnd`) using `5.8px/char` width
+    /// estimation instead of forward culling.
+    #[props(default)]
+    pub preserve_end: bool,
     /// Renders the axis baseline rule when `true`.
     #[props(default)]
     pub show_line: bool,
@@ -189,7 +195,8 @@ pub fn Axis(props: AxisProps) -> Element {
     let layout = *ctx.layout.read();
     let orientation = *ctx.orientation.read();
     let value_scale = ctx.linear_value_scale();
-    let band_scale = ctx.category_band_scale(0.2, 0.1);
+    let (band_pad_inner, band_pad_outer) = *ctx.band_padding.read();
+    let band_scale = ctx.category_band_scale(band_pad_inner, band_pad_outer);
     let point_scale = ctx.category_point_scale(0.0);
     let labels = ctx.category_labels();
     let config = ctx.config.read().clone();
@@ -207,7 +214,14 @@ pub fn Axis(props: AxisProps) -> Element {
     };
 
     let numeric_ticks: Vec<f64> = match props.tick_count {
-        Some(count) => value_scale.ticks(count),
+        Some(count) => {
+            let ctx_ticks = ctx.value_ticks.read();
+            if ctx_ticks.len() == count {
+                ctx_ticks.clone()
+            } else {
+                value_scale.ticks(count)
+            }
+        }
         None => ctx.value_ticks.read().clone(),
     };
 
@@ -238,9 +252,9 @@ pub fn Axis(props: AxisProps) -> Element {
             _ => plot_y_end,
         };
         let (tick_dy, text_y, dom_baseline) = match props.placement {
-            AxisPlacement::Bottom => (4.0, plot_y_end + tick_margin + 10.0, "auto"),
+            AxisPlacement::Bottom => (4.0, plot_y_end + tick_margin + 12.0, "auto"),
             AxisPlacement::Top => (-4.0, plot_y - tick_margin, "auto"),
-            _ => (4.0, plot_y_end + tick_margin + 10.0, "auto"),
+            _ => (4.0, plot_y_end + tick_margin + 12.0, "auto"),
         };
 
         if is_category_axis {
@@ -252,35 +266,80 @@ pub fn Axis(props: AxisProps) -> Element {
                     format_axis_category(raw, idx, &props.category_format, &config, &dataset)
                 })
                 .collect();
-            let effective_spacing = match props.min_tick_gap {
-                Some(gap) => {
-                    let safe_gap = if gap.is_finite() { gap.max(0.0) } else { 0.0 };
-                    let max_chars = formatted_labels
-                        .iter()
-                        .map(|s| s.chars().count())
-                        .max()
-                        .unwrap_or(0);
-                    let est_label_width = (max_chars as f64) * 7.0;
-                    (est_label_width + safe_gap).max(1.0)
-                }
-                None => props.min_tick_spacing,
-            };
-            let positions: Vec<f64> = (0..labels.len()).filter_map(category_coord).collect();
-            let placements = if positions.len() == labels.len() {
-                compute_x_tick_placements_for_positions(
-                    &positions,
+            let placements = if props.preserve_end {
+                let max_chars = formatted_labels
+                    .iter()
+                    .map(|s| s.chars().count())
+                    .max()
+                    .unwrap_or(0);
+                let est_label_width = (max_chars as f64) * 5.8;
+                let min_gap = props
+                    .min_tick_gap
+                    .filter(|g| g.is_finite())
+                    .map(|g| g.max(0.0))
+                    .unwrap_or_else(|| (props.min_tick_spacing - est_label_width).max(0.0));
+                let total = labels.len();
+                compute_visible_x_tick_indices_preserve_end(
+                    total,
                     layout.plot_width,
-                    effective_spacing,
-                    props.edge_clamp,
+                    est_label_width,
+                    min_gap,
                 )
+                .into_iter()
+                .map(|index| {
+                    let anchor = if props.edge_clamp && total > 1 {
+                        if index == 0 {
+                            if reversed {
+                                TextAnchor::End
+                            } else {
+                                TextAnchor::Start
+                            }
+                        } else if index == total - 1 {
+                            if reversed {
+                                TextAnchor::Start
+                            } else {
+                                TextAnchor::End
+                            }
+                        } else {
+                            TextAnchor::Middle
+                        }
+                    } else {
+                        TextAnchor::Middle
+                    };
+                    XTickPlacement { index, anchor }
+                })
+                .collect()
             } else {
-                compute_x_tick_placements_oriented(
-                    labels.len(),
-                    layout.plot_width,
-                    effective_spacing,
-                    props.edge_clamp,
-                    reversed,
-                )
+                let effective_spacing = match props.min_tick_gap {
+                    Some(gap) => {
+                        let safe_gap = if gap.is_finite() { gap.max(0.0) } else { 0.0 };
+                        let max_chars = formatted_labels
+                            .iter()
+                            .map(|s| s.chars().count())
+                            .max()
+                            .unwrap_or(0);
+                        let est_label_width = (max_chars as f64) * 7.0;
+                        (est_label_width + safe_gap).max(1.0)
+                    }
+                    None => props.min_tick_spacing,
+                };
+                let positions: Vec<f64> = (0..labels.len()).filter_map(category_coord).collect();
+                if positions.len() == labels.len() {
+                    compute_x_tick_placements_for_positions(
+                        &positions,
+                        layout.plot_width,
+                        effective_spacing,
+                        props.edge_clamp,
+                    )
+                } else {
+                    compute_x_tick_placements_oriented(
+                        labels.len(),
+                        layout.plot_width,
+                        effective_spacing,
+                        props.edge_clamp,
+                        reversed,
+                    )
+                }
             };
             for p in placements {
                 if let Some(x) = category_coord(p.index)
@@ -306,29 +365,66 @@ pub fn Axis(props: AxisProps) -> Element {
                 .iter()
                 .map(|&val| format_axis_tick(val, &props.format))
                 .collect();
-            let effective_spacing = match props.min_tick_gap {
-                Some(gap) => {
-                    let safe_gap = if gap.is_finite() { gap.max(0.0) } else { 0.0 };
-                    let max_chars = formatted_labels
-                        .iter()
-                        .map(|s| s.chars().count())
-                        .max()
-                        .unwrap_or(0);
-                    let est_label_width = (max_chars as f64) * 7.0;
-                    (est_label_width + safe_gap).max(1.0)
-                }
-                None => props.min_tick_spacing,
+            let placements = if props.preserve_end {
+                let max_chars = formatted_labels
+                    .iter()
+                    .map(|s| s.chars().count())
+                    .max()
+                    .unwrap_or(0);
+                let est_label_width = (max_chars as f64) * 5.8;
+                let min_gap = props
+                    .min_tick_gap
+                    .filter(|g| g.is_finite())
+                    .map(|g| g.max(0.0))
+                    .unwrap_or_else(|| (props.min_tick_spacing - est_label_width).max(0.0));
+                let total = numeric_ticks.len();
+                compute_visible_x_tick_indices_preserve_end(
+                    total,
+                    layout.plot_width,
+                    est_label_width,
+                    min_gap,
+                )
+                .into_iter()
+                .map(|index| {
+                    let anchor = if props.edge_clamp && total > 1 {
+                        if index == 0 {
+                            TextAnchor::Start
+                        } else if index == total - 1 {
+                            TextAnchor::End
+                        } else {
+                            TextAnchor::Middle
+                        }
+                    } else {
+                        TextAnchor::Middle
+                    };
+                    XTickPlacement { index, anchor }
+                })
+                .collect()
+            } else {
+                let effective_spacing = match props.min_tick_gap {
+                    Some(gap) => {
+                        let safe_gap = if gap.is_finite() { gap.max(0.0) } else { 0.0 };
+                        let max_chars = formatted_labels
+                            .iter()
+                            .map(|s| s.chars().count())
+                            .max()
+                            .unwrap_or(0);
+                        let est_label_width = (max_chars as f64) * 7.0;
+                        (est_label_width + safe_gap).max(1.0)
+                    }
+                    None => props.min_tick_spacing,
+                };
+                let positions: Vec<f64> = numeric_ticks
+                    .iter()
+                    .map(|&val| value_scale.map(val))
+                    .collect();
+                compute_x_tick_placements_for_positions(
+                    &positions,
+                    layout.plot_width,
+                    effective_spacing,
+                    props.edge_clamp,
+                )
             };
-            let positions: Vec<f64> = numeric_ticks
-                .iter()
-                .map(|&val| value_scale.map(val))
-                .collect();
-            let placements = compute_x_tick_placements_for_positions(
-                &positions,
-                layout.plot_width,
-                effective_spacing,
-                props.edge_clamp,
-            );
             for p in placements {
                 if let Some(&val) = numeric_ticks.get(p.index) {
                     let x = value_scale.map(val);
@@ -357,9 +453,9 @@ pub fn Axis(props: AxisProps) -> Element {
             _ => plot_x,
         };
         let (tick_dx, text_x, anchor) = match props.placement {
-            AxisPlacement::Left => (-4.0, plot_x - 8.0, TextAnchor::End),
-            AxisPlacement::Right => (4.0, plot_x_end + 8.0, TextAnchor::Start),
-            _ => (-4.0, plot_x - 8.0, TextAnchor::End),
+            AxisPlacement::Left => (-4.0, plot_x - tick_margin, TextAnchor::End),
+            AxisPlacement::Right => (4.0, plot_x_end + tick_margin, TextAnchor::Start),
+            _ => (-4.0, plot_x - tick_margin, TextAnchor::End),
         };
 
         if is_category_axis {

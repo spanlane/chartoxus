@@ -605,7 +605,8 @@ fn high_level_six_charts_and_combo_parse_in_usvg_with_resolved_series_paints() {
     let harness = mount_and_settle(HighLevelChartsAndComboApp);
     let doc = harness.base();
 
-    let solid_expectations: &[(&str, Option<&str>, (u8, u8, u8))] = &[
+    type SolidPaintExpectation<'a> = (&'a str, Option<&'a str>, (u8, u8, u8));
+    let solid_expectations: &[SolidPaintExpectation<'_>] = &[
         ("hl-bar", Some("reveal-bar-y"), (59, 130, 246)),    // #3b82f6
         ("hl-line", Some("reveal-x"), (16, 185, 129)),       // #10b981
         ("hl-pie", Some("reveal-pie"), (245, 158, 11)),      // #f59e0b
@@ -863,4 +864,332 @@ fn track3_blitz_usvg_highlight_pie_stroke_radar_fill_and_radial_textpath() {
             "expected non-empty usvg::Tree paths for {chart_id}"
         );
     }
+}
+
+#[component]
+fn Track4Slice2BlitzApp() -> Element {
+    let area_data = vec![
+        ChartDatum::new("Jan")
+            .with_value("mobile", 80.0)
+            .with_value("desktop", 186.0),
+        ChartDatum::new("Feb")
+            .with_value("mobile", 200.0)
+            .with_value("desktop", 305.0),
+        ChartDatum::new("Mar")
+            .with_value("mobile", 120.0)
+            .with_value("desktop", 237.0),
+    ];
+    let area_cfg = ChartConfig::new()
+        .with_series("mobile", "Mobile", "#10b981")
+        .with_series("desktop", "Desktop", "#3b82f6");
+
+    let radar_data = vec![
+        ChartDatum::new("Jan").with_value("desktop", 305.0),
+        ChartDatum::new("Feb").with_value("desktop", 200.0),
+        ChartDatum::new("Mar").with_value("desktop", 180.0),
+        ChartDatum::new("Apr").with_value("desktop", 240.0),
+    ];
+    let radar_cfg = ChartConfig::new().with_series("desktop", "Desktop", "#3b82f6");
+
+    let radial_stacked_data = vec![
+        ChartDatum::new("january")
+            .with_value("mobile", 570.0)
+            .with_value("desktop", 1260.0),
+    ];
+    let radial_stacked_cfg = ChartConfig::new()
+        .with_series("mobile", "Mobile", "#10b981")
+        .with_series("desktop", "Desktop", "#3b82f6");
+
+    rsx! {
+        div {
+            div {
+                style: "width: 360px; height: 220px;",
+                AreaChart {
+                    standalone: true,
+                    data: area_data.clone(),
+                    config: Some(area_cfg.clone()),
+                    id: "t4-blitz-area",
+                    initial_dimension: Some((360.0, 220.0)),
+                    stacked: true,
+                    y_tick_count: Some(3),
+                }
+            }
+            div {
+                style: "width: 360px; height: 220px;",
+                LineChart {
+                    standalone: true,
+                    data: area_data,
+                    config: Some(area_cfg),
+                    id: "t4-blitz-line",
+                    initial_dimension: Some((360.0, 220.0)),
+                    dot_radius: 3.0,
+                    active_dot_radius: Some(6.0),
+                    dot_stroke_width: Some(2.0),
+                    dot_stroke_color: Some("#ffffff".to_owned()),
+                }
+            }
+            div {
+                style: "width: 260px; height: 260px;",
+                RadarChart {
+                    standalone: true,
+                    data: radar_data,
+                    config: Some(radar_cfg),
+                    id: "t4-blitz-radar",
+                    initial_dimension: Some((260.0, 260.0)),
+                    grid_levels: 4,
+                    grid_opacity: Some(0.2),
+                    margin: Some((-20.0, 0.0, -10.0, 0.0)),
+                    show_radius_axis: true,
+                    radius_axis_angle_deg: Some(30.0),
+                    radius_axis_color: Some("#111827".to_owned()),
+                    show_dots: true,
+                    dot_radius: 4.0,
+                }
+            }
+            div {
+                style: "width: 260px; height: 260px;",
+                RadialChart {
+                    standalone: true,
+                    data: radial_stacked_data,
+                    config: Some(radial_stacked_cfg),
+                    series: vec!["mobile".to_owned(), "desktop".to_owned()],
+                    id: "t4-blitz-radial-stacked",
+                    initial_dimension: Some((260.0, 260.0)),
+                    inner_radius: 80.0,
+                    outer_radius: 110.0,
+                    start_angle: 90.0,
+                    end_angle: -90.0,
+                    stacked: true,
+                    full_track: true,
+                    show_grid: true,
+                    corner_radius: Some(5.0),
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn track4_slice2_blitz_usvg_exact_ticks_radar_radius_overlay_and_radial_stacked_spokes() {
+    let harness = mount_and_settle(Track4Slice2BlitzApp);
+    let doc = harness.base();
+
+    for chart_id in [
+        "t4-blitz-area",
+        "t4-blitz-line",
+        "t4-blitz-radar",
+        "t4-blitz-radial-stacked",
+    ] {
+        let selector = format!(r#"[data-chart="{chart_id}"] svg[data-chart-marks-svg]"#);
+        let svg_id = doc
+            .query_selector(&selector)
+            .expect("valid selector")
+            .unwrap_or_else(|| panic!("expected marks <svg> for {chart_id}"));
+        let tree = doc
+            .get_node(svg_id)
+            .expect("svg node")
+            .element_data()
+            .expect("svg element")
+            .svg_data()
+            .unwrap_or_else(|| panic!("expected Blitz usvg::Tree for {chart_id}"));
+
+        assert!(
+            count_paths(tree.root()) > 0,
+            "expected non-empty usvg::Tree paths for {chart_id}"
+        );
+    }
+}
+
+#[component]
+fn RadialCcwAnimationBlitzApp() -> Element {
+    let browsers = vec![
+        ChartDatum::new("chrome").with_value("visitors", 275.0),
+        ChartDatum::new("safari").with_value("visitors", 200.0),
+        ChartDatum::new("firefox").with_value("visitors", 187.0),
+        ChartDatum::new("edge").with_value("visitors", 173.0),
+        ChartDatum::new("other").with_value("visitors", 90.0),
+    ];
+    let cfg = ChartConfig::new()
+        .with_series("chrome", "Chrome", "#2563eb")
+        .with_series("safari", "Safari", "#10b981")
+        .with_series("firefox", "Firefox", "#f59e0b")
+        .with_series("edge", "Edge", "#8b5cf6")
+        .with_series("other", "Other", "#ef4444");
+
+    rsx! {
+        style { {chartoxus::CHARTOXUS_ANIMATION_CSS} }
+        div {
+            style: "display: flex; gap: 8px; --border: #e4e4e7; --background: #ffffff;",
+            div {
+                style: "width: 250px; height: 250px;",
+                RadialChart {
+                    standalone: true,
+                    data: browsers.clone(),
+                    config: Some(cfg.clone()),
+                    id: "blitz-radial-ccw",
+                    initial_dimension: Some((250.0, 250.0)),
+                    value_key: "visitors",
+                    inner_radius: 30.0,
+                    outer_radius: 100.0,
+                    start_angle: 90.0,
+                    end_angle: -270.0,
+                    show_grid: true,
+                    show_track: false,
+                }
+            }
+            div {
+                style: "width: 250px; height: 250px;",
+                RadialChart {
+                    standalone: true,
+                    data: browsers,
+                    config: Some(cfg),
+                    id: "blitz-radial-ccw-bottom",
+                    initial_dimension: Some((250.0, 250.0)),
+                    value_key: "visitors",
+                    inner_radius: 30.0,
+                    outer_radius: 110.0,
+                    start_angle: 180.0,
+                    end_angle: -290.0,
+                    show_labels: true,
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn radial_ccw_and_ccw_bottom_parse_in_blitz_usvg_with_animation_css() {
+    let harness = mount_and_settle(RadialCcwAnimationBlitzApp);
+    let doc = harness.base();
+
+    for (chart_id, expected_entry) in [
+        ("blitz-radial-ccw", "reveal-radial-ccw"),
+        ("blitz-radial-ccw-bottom", "reveal-radial-ccw-bottom"),
+    ] {
+        let layer_selector = format!(r#"[data-chart="{chart_id}"] div[data-chart-marks-layer]"#);
+        let layer_id = doc
+            .query_selector(&layer_selector)
+            .expect("valid layer selector")
+            .unwrap_or_else(|| panic!("expected div[data-chart-marks-layer] for {chart_id}"));
+        let layer_elem = doc
+            .get_node(layer_id)
+            .expect("layer node")
+            .element_data()
+            .expect("layer element");
+        assert_eq!(
+            layer_elem.attr(LocalName::from("data-chart-entry")),
+            Some(expected_entry),
+            "expected data-chart-entry=\"{expected_entry}\" for {chart_id}"
+        );
+
+        let marks_selector = format!(r#"[data-chart="{chart_id}"] svg[data-chart-marks-svg]"#);
+        let svg_id = doc
+            .query_selector(&marks_selector)
+            .expect("valid marks selector")
+            .unwrap_or_else(|| panic!("expected marks <svg> for {chart_id}"));
+        let tree = doc
+            .get_node(svg_id)
+            .expect("svg node")
+            .element_data()
+            .expect("svg element")
+            .svg_data()
+            .unwrap_or_else(|| panic!("expected Blitz usvg::Tree for {chart_id}"));
+        assert!(
+            count_paths(tree.root()) >= 5,
+            "expected at least 5 radial arc paths in usvg::Tree for {chart_id}"
+        );
+    }
+
+    // Verify PolarGrid <svg> on blitz-radial-ccw parsed cleanly with 5 rings + 14 spokes.
+    let grid_svg_id = doc
+        .query_selector(r#"[data-chart="blitz-radial-ccw"] svg:not([data-chart-marks-svg])"#)
+        .expect("valid grid svg selector")
+        .expect("expected PolarGrid <svg> for blitz-radial-ccw");
+    let grid_tree = doc
+        .get_node(grid_svg_id)
+        .expect("grid svg node")
+        .element_data()
+        .expect("grid svg element")
+        .svg_data()
+        .expect("expected Blitz usvg::Tree for blitz-radial-ccw grid");
+    assert_eq!(
+        count_paths(grid_tree.root()),
+        19,
+        "expected 5 concentric circles + 14 spokes (19 paths) in blitz-radial-ccw PolarGrid"
+    );
+}
+
+#[test]
+fn blitz_radial_label_unitless_start_offset_parses_cleanly_in_usvg() {
+    #[component]
+    fn RadialLabelStartOffsetApp() -> Element {
+        let data = vec![
+            ChartDatum::new("other").with_value("visitors", 90.0),
+            ChartDatum::new("edge").with_value("visitors", 173.0),
+            ChartDatum::new("firefox").with_value("visitors", 187.0),
+            ChartDatum::new("safari").with_value("visitors", 200.0),
+            ChartDatum::new("chrome").with_value("visitors", 275.0),
+        ];
+        let cfg = ChartConfig::new()
+            .with_series("chrome", "Chrome", "#2563eb")
+            .with_series("safari", "Safari", "#60a5fa")
+            .with_series("firefox", "Firefox", "#93c5fd")
+            .with_series("edge", "Edge", "#bfdbfe")
+            .with_series("other", "Other", "#dbeafe");
+        rsx! {
+            div {
+                style: "width: 250px; height: 250px;",
+                RadialChart {
+                    standalone: true,
+                    data,
+                    config: Some(cfg),
+                    id: "blitz-radial-label-px-offset",
+                    initial_dimension: Some((250.0, 250.0)),
+                    value_key: "visitors",
+                    inner_radius: 30.0,
+                    outer_radius: 110.0,
+                    start_angle: 180.0,
+                    end_angle: -290.0,
+                    show_labels: true,
+                    label_start_offset: Some("5".to_owned()),
+                }
+            }
+        }
+    }
+
+    let harness = mount_and_settle(RadialLabelStartOffsetApp);
+    let doc = harness.base();
+
+    let tp_id = doc
+        .query_selector(r#"[data-chart="blitz-radial-label-px-offset"] text[data-chart-radial-label] > *"#)
+        .expect("valid textPath selector")
+        .expect("expected <textPath> inside blitz-radial-label-px-offset");
+    let tp_elem = doc
+        .get_node(tp_id)
+        .expect("textPath node")
+        .element_data()
+        .expect("textPath element");
+    assert_eq!(
+        tp_elem
+            .attr(LocalName::from("startOffset"))
+            .or_else(|| tp_elem.attr(LocalName::from("startoffset"))),
+        Some("5"),
+        "expected unitless startOffset=\"5\" on <textPath>"
+    );
+
+    let marks_svg_id = doc
+        .query_selector(r#"[data-chart="blitz-radial-label-px-offset"] svg[data-chart-marks-svg]"#)
+        .expect("valid marks svg selector")
+        .expect("expected marks <svg> for blitz-radial-label-px-offset");
+    let tree = doc
+        .get_node(marks_svg_id)
+        .expect("marks svg node")
+        .element_data()
+        .expect("marks svg element")
+        .svg_data()
+        .expect("expected Blitz usvg::Tree for blitz-radial-label-px-offset");
+    assert!(
+        count_paths(tree.root()) >= 5,
+        "expected at least 5 radial arc paths in usvg::Tree for blitz-radial-label-px-offset"
+    );
 }

@@ -6,7 +6,8 @@
 pub use chartcore;
 pub use chartcore::{
     BarCornerMode, RadarRadiusTick, arc_outer_label_point, build_radial_label_arc_path,
-    compute_bars_with_corner_mode, compute_radar_layout_with_radii, compute_radar_radius_ticks,
+    compute_bars_with_corner_mode, compute_exact_nice_ticks, compute_radar_layout_with_radii,
+    compute_radar_nice_radius_ticks, compute_radar_radius_ticks, compute_stacked_radial_bars,
     resolve_pie_rings_hit,
 };
 

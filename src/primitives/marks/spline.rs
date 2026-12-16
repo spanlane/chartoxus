@@ -31,6 +31,10 @@ pub struct SplineProps {
     /// Radius of vertex dots in CSS pixels (default `3.5`).
     #[props(default = 3.5)]
     pub dot_radius: f64,
+    /// Optional radius of the active (hovered/pinned) vertex dot in CSS pixels
+    /// (defaults to `dot_radius + 1.0`).
+    #[props(default)]
+    pub active_dot_radius: Option<f64>,
     /// Renders a single active vertex dot at `ctx.active_index()` when `true` (default `true`).
     #[props(default = true)]
     pub show_active_dot: bool,
@@ -79,8 +83,11 @@ pub fn Spline(props: SplineProps) -> Element {
     } else {
         3.5
     };
-    let halo_outer_r = dot_r + 4.0;
-    let halo_inner_r = dot_r + 1.0;
+    let active_r = props
+        .active_dot_radius
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .unwrap_or(dot_r + 1.0);
+    let halo_outer_r = active_r.max(dot_r) + 3.0;
 
     let group_class = merge_class("cx-splines", props.class.as_deref());
 
@@ -174,7 +181,7 @@ pub fn Spline(props: SplineProps) -> Element {
                                                     "data-chart-active-dot": "",
                                                     cx: "{ax:.2}",
                                                     cy: "{ay:.2}",
-                                                    r: "{halo_inner_r:.2}",
+                                                    r: "{active_r:.2}",
                                                     fill: "currentColor",
                                                     stroke: "none",
                                                 }
@@ -187,7 +194,7 @@ pub fn Spline(props: SplineProps) -> Element {
                                                 class: "cx-active-dot",
                                                 cx: "{ax:.2}",
                                                 cy: "{ay:.2}",
-                                                r: "{halo_inner_r:.2}",
+                                                r: "{active_r:.2}",
                                                 fill: "currentColor",
                                                 stroke: "none",
                                             }

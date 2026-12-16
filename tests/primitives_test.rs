@@ -187,3 +187,74 @@ fn blitz_svg_gradient_pointer_keyboard_and_rule_invariants() {
         "KeyboardHitLayer must emit pointer-events: none button with aria-label; got: {html}"
     );
 }
+
+#[test]
+fn track4_slice2_exact_y_ticks_sync_and_axis_left_right_tick_margin() {
+    #[component]
+    fn ExactTicksAndMarginsApp() -> Element {
+        let ds = ChartDataset::from_datums(vec![
+            ChartDatum::new("Jan")
+                .with_value("mobile", 80.0)
+                .with_value("desktop", 186.0),
+            ChartDatum::new("Feb")
+                .with_value("mobile", 200.0)
+                .with_value("desktop", 305.0),
+            ChartDatum::new("Mar")
+                .with_value("mobile", 120.0)
+                .with_value("desktop", 237.0),
+        ]);
+        let cfg = ChartConfig::new()
+            .with_series("mobile", "Mobile", "#10b981")
+            .with_series("desktop", "Desktop", "#3b82f6");
+
+        rsx! {
+            Chart {
+                dataset: Some(ds),
+                config: Some(cfg),
+                id: "t4-exact-axis",
+                initial_dimension: (400.0, 240.0),
+                padding: Some(chartcore::Padding::new(10.0, 40.0, 30.0, 50.0)),
+                stack_mode: chartcore::StackMode::Stacked,
+                y_tick_count: 3,
+                exact_y_ticks: true,
+                Svg {
+                    Grid { horizontal: true, vertical: false }
+                    Axis {
+                        placement: AxisPlacement::Left,
+                        tick_count: Some(3),
+                        tick_margin: 12.0,
+                    }
+                    Axis {
+                        placement: AxisPlacement::Right,
+                        tick_count: Some(3),
+                        tick_margin: 14.0,
+                    }
+                }
+            }
+        }
+    }
+
+    let mut vdom = VirtualDom::new(ExactTicksAndMarginsApp);
+    vdom.rebuild_in_place();
+    let html = dioxus_ssr::render(&vdom);
+
+    // 3 horizontal gridlines synchronized with exact 3 ticks [0, 300, 600].
+    assert_eq!(
+        html.matches(r#"data-chart-grid-line="horizontal""#).count(),
+        3,
+        "expected exactly 3 horizontal gridlines; got: {html}"
+    );
+    // Left axis (plot_x = 50, tick_margin = 12 -> x = 38.00)
+    assert!(
+        html.contains(r#"x="38.00""#)
+            && html.contains(">0</text>")
+            && html.contains(">300</text>")
+            && html.contains(">600</text>"),
+        "Left Axis must honor tick_margin=12 (x=38.00) and reuse exact ticks [0, 300, 600]; got: {html}"
+    );
+    // Right axis (plot_x_end = 400 - 40 = 360, tick_margin = 14 -> x = 374.00)
+    assert!(
+        html.contains(r#"x="374.00""#),
+        "Right Axis must honor tick_margin=14 (x=374.00); got: {html}"
+    );
+}

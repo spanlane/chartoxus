@@ -798,3 +798,191 @@ fn track3_5_area_gradient_opacity_arc_track_radar_stroke_and_font_size_12() {
     assert!(html.contains(r#"font-size="12.0""#));
     assert!(!html.contains(r#"font-size="11""#));
 }
+
+#[test]
+fn track4_slice2_points_datum_color_guard_active_dot_stroke_and_pie_halo_radii() {
+    #[component]
+    fn PointsNoDatumColorApp() -> Element {
+        let ds = ChartDataset::from_datums(vec![
+            ChartDatum::new("Chrome")
+                .with_value("visitors", 275.0)
+                .with_color("#ef4444"),
+            ChartDatum::new("Safari")
+                .with_value("visitors", 200.0)
+                .with_color("#10b981"),
+        ]);
+        let cfg = ChartConfig::new().with_series("visitors", "Visitors", "#3b82f6");
+        rsx! {
+            Chart {
+                dataset: Some(ds),
+                config: Some(cfg),
+                id: "t4-pts-guard",
+                initial_dimension: (300.0, 200.0),
+                Svg {
+                    Points {
+                        use_datum_colors: false,
+                        dot_stroke_width: Some(2.0),
+                    }
+                }
+            }
+        }
+    }
+
+    let html_guard = render_html(PointsNoDatumColorApp);
+    assert!(
+        html_guard.contains("var(--color-visitors"),
+        "single-series Points with use_datum_colors=false must emit series color; got: {html_guard}"
+    );
+    assert!(
+        !html_guard.contains("#ef4444") && !html_guard.contains("#10b981"),
+        "single-series Points with use_datum_colors=false must NOT emit per-datum rainbow colors; got: {html_guard}"
+    );
+    assert!(
+        html_guard.contains(r#"stroke="currentColor""#) && html_guard.contains(r#"stroke-width="2""#),
+        "dot_stroke_width without dot_stroke_color must emit stroke=\"currentColor\"; got: {html_guard}"
+    );
+
+    #[component]
+    fn PointsWithDatumColorAndCustomDotApp() -> Element {
+        let mut ctx = chartoxus::provide_chart_context(
+            ChartConfig::new().with_series("visitors", "Visitors", "#3b82f6"),
+            ChartDataset::from_datums(vec![
+                ChartDatum::new("Chrome")
+                    .with_value("visitors", 275.0)
+                    .with_color("#ef4444"),
+                ChartDatum::new("Safari")
+                    .with_value("visitors", 200.0)
+                    .with_color("#10b981"),
+            ]),
+            Some("t4-pts-datum".to_owned()),
+            (300.0, 200.0),
+        );
+        use_hook(move || {
+            ctx.dispatch(InteractionAction::PointerHover {
+                index: 0,
+                series: None,
+                anchor: None,
+            });
+        });
+
+        let custom_dot = Callback::new(|(idx, px, py, _color): (usize, f64, f64, String)| {
+            rsx! {
+                rect {
+                    "data-custom-dot": "{idx}",
+                    x: "{px - 3.0:.2}",
+                    y: "{py - 3.0:.2}",
+                    width: "6",
+                    height: "6",
+                }
+            }
+        });
+
+        rsx! {
+            Chart {
+                initial_dimension: (300.0, 200.0),
+                Svg {
+                    Points {
+                        use_datum_colors: true,
+                        radius: 3.0,
+                        active_dot_radius: Some(6.0),
+                        dot_stroke_width: Some(2.0),
+                        dot_stroke_color: Some("#ffffff".to_owned()),
+                    }
+                    Points {
+                        use_datum_colors: true,
+                        radius: 3.0,
+                        active_dot_radius: Some(6.0),
+                        dot_renderer: Some(custom_dot),
+                    }
+                }
+            }
+        }
+    }
+
+    let html_datum = render_html(PointsWithDatumColorAndCustomDotApp);
+    assert!(
+        html_datum.contains("#ef4444") && html_datum.contains("#10b981"),
+        "Points with use_datum_colors=true must emit per-datum colors; got: {html_datum}"
+    );
+    assert!(
+        html_datum.contains(r#"data-chart-point-stroke="""#)
+            && html_datum.contains(r#"style="color: #ffffff;""#),
+        "dot_stroke_color must emit Blitz-safe sibling stroke circle; got: {html_datum}"
+    );
+    assert!(
+        html_datum.contains(r#"data-custom-dot="0""#)
+            && html_datum.contains(r#"data-chart-active-dot="""#)
+            && html_datum.contains(r#"r="6.00""#),
+        "Points with custom dot_renderer must render active dot overlay with active_dot_radius=6.00; got: {html_datum}"
+    );
+
+    #[component]
+    fn PieHaloAndCenterLabelApp() -> Element {
+        let ds = ChartDataset::from_datums(vec![
+            ChartDatum::new("Jan").with_value("desktop", 186.0),
+            ChartDatum::new("Feb").with_value("desktop", 305.0),
+            ChartDatum::new("Mar").with_value("desktop", 237.0),
+        ]);
+        let cfg = ChartConfig::new().with_series("desktop", "Desktop", "#3b82f6");
+        rsx! {
+            Chart {
+                dataset: Some(ds),
+                config: Some(cfg),
+                id: "t4-pie-halo",
+                initial_dimension: (300.0, 300.0),
+                Svg {
+                    Pie {
+                        cx: Some(150.0),
+                        cy: Some(150.0),
+                        inner_radius: 60.0,
+                        outer_radius: Some(90.0),
+                        active_index: Some(0),
+                        active_outer_radius_offset: 10.0,
+                        active_ring_offsets: Some((12.0, 25.0)),
+                    }
+                    CenterLabel {
+                        title: "728",
+                        subtitle: "Visitors",
+                        cx: Some(150.0),
+                        cy: Some(150.0),
+                    }
+                    CenterLabel {
+                        title: "1,830",
+                        subtitle: "Visitors",
+                        cx: Some(150.0),
+                        cy: Some(150.0),
+                        dy: Some(-16.0),
+                        subtitle_dy: Some(20.0),
+                    }
+                }
+            }
+        }
+    }
+
+    let html_pie = render_html(PieHaloAndCenterLabelApp);
+    let halo_tag = html_pie
+        .split("<path ")
+        .filter_map(|seg| seg.split('>').next())
+        .find(|tag| tag.contains(r#"data-chart-pie-active-halo="""#))
+        .expect("expected data-chart-pie-active-halo path");
+    assert!(
+        halo_tag.contains("A102,102") && halo_tag.contains("A115,115"),
+        "Pie active_ring_offsets (12, 25) on base outer_radius=90 must render halo at radii 102..115 (not 112..125); got: {halo_tag}"
+    );
+    assert!(
+        !halo_tag.contains("A112,112") && !halo_tag.contains("A125,125"),
+        "Pie halo must NOT double-count active_outer_radius_offset; got: {halo_tag}"
+    );
+    // CenterLabel default: title_y = 150.00, subtitle_y = 174.00
+    assert!(
+        html_pie.contains(r#"data-chart-center-title="""#)
+            && html_pie.contains(r#"y="150.00""#)
+            && html_pie.contains(r#"y="174.00""#),
+        "CenterLabel default must place title at cy (150.00) and subtitle at cy+24 (174.00); got: {html_pie}"
+    );
+    // CenterLabel with dy=-16, subtitle_dy=20: title_y = 134.00, subtitle_y = 154.00
+    assert!(
+        html_pie.contains(r#"y="134.00""#) && html_pie.contains(r#"y="154.00""#),
+        "CenterLabel dy=-16, subtitle_dy=20 must place title at 134.00 and subtitle at 154.00; got: {html_pie}"
+    );
+}

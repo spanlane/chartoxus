@@ -113,6 +113,138 @@ pub const CHARTOXUS_ANIMATION_CSS: &str = r#"@keyframes cx-reveal-x {
   }
 }
 
+@keyframes cx-reveal-sweep-ccw {
+  0% {
+    clip-path: polygon(50% 50%, 150% 50%, 150% 50%, 150% 50%, 150% 50%, 150% 50%, 150% 50%);
+  }
+  3.50% {
+    clip-path: polygon(50% 50%, 150% 50%, 150% 37.2%, 150% 37.2%, 150% 37.2%, 150% 37.2%, 150% 37.2%);
+  }
+  7.69% {
+    clip-path: polygon(50% 50%, 150% 50%, 150% 8.6%, 150% 8.6%, 150% 8.6%, 150% 8.6%, 150% 8.6%);
+  }
+  11.83% {
+    clip-path: polygon(50% 50%, 150% 50%, 150% -50%, 150% -50%, 150% -50%, 150% -50%, 150% -50%);
+  }
+  15.10% {
+    clip-path: polygon(50% 50%, 150% 50%, 150% -50%, 91.4% -50%, 91.4% -50%, 91.4% -50%, 91.4% -50%);
+  }
+  18.00% {
+    clip-path: polygon(50% 50%, 150% 50%, 150% -50%, 50% -50%, 50% -50%, 50% -50%, 50% -50%);
+  }
+  20.76% {
+    clip-path: polygon(50% 50%, 150% 50%, 150% -50%, 8.6% -50%, 8.6% -50%, 8.6% -50%, 8.6% -50%);
+  }
+  23.50% {
+    clip-path: polygon(50% 50%, 150% 50%, 150% -50%, -50% -50%, -50% -50%, -50% -50%, -50% -50%);
+  }
+  26.33% {
+    clip-path: polygon(50% 50%, 150% 50%, 150% -50%, -50% -50%, -50% 8.6%, -50% 8.6%, -50% 8.6%);
+  }
+  29.33% {
+    clip-path: polygon(50% 50%, 150% 50%, 150% -50%, -50% -50%, -50% 50%, -50% 50%, -50% 50%);
+  }
+  32.59% {
+    clip-path: polygon(50% 50%, 150% 50%, 150% -50%, -50% -50%, -50% 91.4%, -50% 91.4%, -50% 91.4%);
+  }
+  36.22% {
+    clip-path: polygon(50% 50%, 150% 50%, 150% -50%, -50% -50%, -50% 150%, -50% 150%, -50% 150%);
+  }
+  40.35% {
+    clip-path: polygon(50% 50%, 150% 50%, 150% -50%, -50% -50%, -50% 150%, 8.6% 150%, 8.6% 150%);
+  }
+  45.18% {
+    clip-path: polygon(50% 50%, 150% 50%, 150% -50%, -50% -50%, -50% 150%, 50% 150%, 50% 150%);
+  }
+  51.04% {
+    clip-path: polygon(50% 50%, 150% 50%, 150% -50%, -50% -50%, -50% 150%, 91.4% 150%, 91.4% 150%);
+  }
+  58.54% {
+    clip-path: polygon(50% 50%, 150% 50%, 150% -50%, -50% -50%, -50% 150%, 150% 150%, 150% 150%);
+  }
+  69.28% {
+    clip-path: polygon(50% 50%, 150% 50%, 150% -50%, -50% -50%, -50% 150%, 150% 150%, 150% 91.4%);
+  }
+  78.00% {
+    clip-path: polygon(50% 50%, 150% 50%, 150% -50%, -50% -50%, -50% 150%, 150% 150%, 150% 69%);
+  }
+  88.00% {
+    clip-path: polygon(50% 50%, 150% 50%, 150% -50%, -50% -50%, -50% 150%, 150% 150%, 150% 55.2%);
+  }
+  95.00% {
+    clip-path: polygon(50% 50%, 150% 50%, 150% -50%, -50% -50%, -50% 150%, 150% 150%, 150% 50.9%);
+  }
+  100% {
+    clip-path: polygon(50% 50%, 150% 50%, 150% -50%, -50% -50%, -50% 150%, 150% 150%, 150% 50%);
+  }
+}
+
+@keyframes cx-reveal-sweep-ccw-bottom {
+  0% {
+    clip-path: polygon(50% 50%, 50% 150%, 50% 150%, 50% 150%, 50% 150%, 50% 150%, 50% 150%);
+  }
+  3.50% {
+    clip-path: polygon(50% 50%, 50% 150%, 62.8% 150%, 62.8% 150%, 62.8% 150%, 62.8% 150%, 62.8% 150%);
+  }
+  7.69% {
+    clip-path: polygon(50% 50%, 50% 150%, 91.4% 150%, 91.4% 150%, 91.4% 150%, 91.4% 150%, 91.4% 150%);
+  }
+  11.83% {
+    clip-path: polygon(50% 50%, 50% 150%, 150% 150%, 150% 150%, 150% 150%, 150% 150%, 150% 150%);
+  }
+  15.10% {
+    clip-path: polygon(50% 50%, 50% 150%, 150% 150%, 150% 91.4%, 150% 91.4%, 150% 91.4%, 150% 91.4%);
+  }
+  18.00% {
+    clip-path: polygon(50% 50%, 50% 150%, 150% 150%, 150% 50%, 150% 50%, 150% 50%, 150% 50%);
+  }
+  20.76% {
+    clip-path: polygon(50% 50%, 50% 150%, 150% 150%, 150% 8.6%, 150% 8.6%, 150% 8.6%, 150% 8.6%);
+  }
+  23.50% {
+    clip-path: polygon(50% 50%, 50% 150%, 150% 150%, 150% -50%, 150% -50%, 150% -50%, 150% -50%);
+  }
+  26.33% {
+    clip-path: polygon(50% 50%, 50% 150%, 150% 150%, 150% -50%, 91.4% -50%, 91.4% -50%, 91.4% -50%);
+  }
+  29.33% {
+    clip-path: polygon(50% 50%, 50% 150%, 150% 150%, 150% -50%, 50% -50%, 50% -50%, 50% -50%);
+  }
+  32.59% {
+    clip-path: polygon(50% 50%, 50% 150%, 150% 150%, 150% -50%, 8.6% -50%, 8.6% -50%, 8.6% -50%);
+  }
+  36.22% {
+    clip-path: polygon(50% 50%, 50% 150%, 150% 150%, 150% -50%, -50% -50%, -50% -50%, -50% -50%);
+  }
+  40.35% {
+    clip-path: polygon(50% 50%, 50% 150%, 150% 150%, 150% -50%, -50% -50%, -50% 8.6%, -50% 8.6%);
+  }
+  45.18% {
+    clip-path: polygon(50% 50%, 50% 150%, 150% 150%, 150% -50%, -50% -50%, -50% 50%, -50% 50%);
+  }
+  51.04% {
+    clip-path: polygon(50% 50%, 50% 150%, 150% 150%, 150% -50%, -50% -50%, -50% 91.4%, -50% 91.4%);
+  }
+  58.54% {
+    clip-path: polygon(50% 50%, 50% 150%, 150% 150%, 150% -50%, -50% -50%, -50% 150%, -50% 150%);
+  }
+  69.28% {
+    clip-path: polygon(50% 50%, 50% 150%, 150% 150%, 150% -50%, -50% -50%, -50% 150%, 8.6% 150%);
+  }
+  78.00% {
+    clip-path: polygon(50% 50%, 50% 150%, 150% 150%, 150% -50%, -50% -50%, -50% 150%, 31% 150%);
+  }
+  88.00% {
+    clip-path: polygon(50% 50%, 50% 150%, 150% 150%, 150% -50%, -50% -50%, -50% 150%, 44.8% 150%);
+  }
+  95.00% {
+    clip-path: polygon(50% 50%, 50% 150%, 150% 150%, 150% -50%, -50% -50%, -50% 150%, 49.1% 150%);
+  }
+  100% {
+    clip-path: polygon(50% 50%, 50% 150%, 150% 150%, 150% -50%, -50% -50%, -50% 150%, 50% 150%);
+  }
+}
+
 [data-chart-marks-layer][data-chart-animate="true"][data-chart-entry="reveal-x"] {
   animation: cx-reveal-x 1500ms ease 0ms backwards;
 }
@@ -134,8 +266,20 @@ pub const CHARTOXUS_ANIMATION_CSS: &str = r#"@keyframes cx-reveal-x {
   animation: cx-reveal-sweep 1500ms linear 400ms backwards;
 }
 
+[data-chart-marks-layer][data-chart-animate="true"][data-chart-entry="reveal-pie-ccw"] {
+  animation: cx-reveal-sweep-ccw 1500ms linear 400ms backwards;
+}
+
 [data-chart-marks-layer][data-chart-animate="true"][data-chart-entry="reveal-radial"] {
   animation: cx-reveal-sweep 1500ms linear 0ms backwards;
+}
+
+[data-chart-marks-layer][data-chart-animate="true"][data-chart-entry="reveal-radial-ccw"] {
+  animation: cx-reveal-sweep-ccw 1500ms linear 0ms backwards;
+}
+
+[data-chart-marks-layer][data-chart-animate="true"][data-chart-entry="reveal-radial-ccw-bottom"] {
+  animation: cx-reveal-sweep-ccw-bottom 1500ms linear 0ms backwards;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -157,7 +301,8 @@ pub struct SvgProps {
     #[props(default)]
     pub marks_overlay: bool,
     /// Optional entry animation preset (`"reveal-x"`, `"reveal-bar-x"`, `"reveal-bar-y"`,
-    /// `"reveal-radar"`, `"reveal-pie"`, `"reveal-radial"`).
+    /// `"reveal-radar"`, `"reveal-pie"`, `"reveal-pie-ccw"`, `"reveal-radial"`,
+    /// `"reveal-radial-ccw"`, `"reveal-radial-ccw-bottom"`).
     #[props(default)]
     pub entry_animation: Option<&'static str>,
     /// Enables the entry animation when `marks_overlay == true` (default `true`).

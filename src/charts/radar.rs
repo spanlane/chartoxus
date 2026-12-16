@@ -3,8 +3,8 @@
 //! `<KeyboardHitLayer>`, and optional `<TooltipAnchor>`.
 
 use chartcore::{
-    ChartConfig, ChartDatum, Padding, RadarGridShape, RadarLayoutParams, compute_radar_layout,
-    format_chart_number,
+    ChartConfig, ChartDatum, Padding, RadarGridShape, RadarLayoutParams, compute_exact_nice_ticks,
+    compute_radar_layout, format_chart_number,
 };
 use dioxus::prelude::*;
 
@@ -34,6 +34,13 @@ pub struct RadarChartProps {
     /// Optional fallback `(width, height)` prior to first host measurement.
     #[props(default)]
     pub initial_dimension: Option<(f64, f64)>,
+    /// Optional non-negative per-side padding around the radar plot area.
+    #[props(default)]
+    pub padding: Option<Padding>,
+    /// Optional signed `(top, right, bottom, left)` margin in CSS pixels taking
+    /// precedence over `padding` without clamping negative values.
+    #[props(default)]
+    pub margin: Option<(f64, f64, f64, f64)>,
     /// When `true`, forces an isolated [`crate::ChartContext`] instead of adopting an ancestor.
     #[props(default)]
     pub standalone: bool,
@@ -58,6 +65,19 @@ pub struct RadarChartProps {
     /// Optional fill opacity for `grid_fill`.
     #[props(default)]
     pub grid_fill_opacity: Option<f64>,
+    /// Optional stroke opacity applied to grid rings and spokes.
+    #[props(default)]
+    pub grid_stroke_opacity: Option<f64>,
+    /// Optional group opacity wrapping grid fill, rings, and spokes.
+    #[props(default)]
+    pub grid_opacity: Option<f64>,
+    /// Optional explicit maximum domain value.
+    #[props(default)]
+    pub max_value: Option<f64>,
+    /// When `true`, snaps the inferred domain maximum to a nice value via
+    /// [`chartcore::compute_exact_nice_ticks`] (defaults to `true`).
+    #[props(default)]
+    pub nice_domain: Option<bool>,
     /// Optional explicit absolute CSS pixel radii for concentric grid rings.
     #[props(default)]
     pub custom_radii: Option<Vec<f64>>,
@@ -67,6 +87,9 @@ pub struct RadarChartProps {
     /// Angle in degrees for radius axis ticks.
     #[props(default)]
     pub radius_axis_angle_deg: Option<f64>,
+    /// Optional CSS color for radius axis tick labels.
+    #[props(default, into)]
+    pub radius_axis_color: Option<String>,
     /// Optional custom spoke label renderer `(spoke_index, label, x, y, text_anchor) -> Element`.
     #[props(default)]
     pub spoke_label_renderer: Option<SpokeLabelRenderer>,
@@ -76,6 +99,9 @@ pub struct RadarChartProps {
     /// Renders dots at every series vertex when `true` (default `false`).
     #[props(default)]
     pub show_dots: bool,
+    /// Radius of vertex dots in CSS pixels (default `3.5`).
+    #[props(default = 3.5)]
+    pub dot_radius: f64,
     /// Polygon fill opacity (default `0.25`).
     #[props(default = 0.25)]
     pub fill_opacity: f64,
@@ -108,6 +134,8 @@ pub struct RadarChartProps {
 #[derive(Props, Clone, PartialEq)]
 struct RadarChartBodyProps {
     series: Vec<String>,
+    padding: Option<Padding>,
+    margin: Option<(f64, f64, f64, f64)>,
     grid_levels: usize,
     grid_shape: RadarGridShape,
     show_grid: bool,
@@ -115,12 +143,18 @@ struct RadarChartBodyProps {
     show_spokes: Option<bool>,
     grid_fill: Option<String>,
     grid_fill_opacity: Option<f64>,
+    grid_stroke_opacity: Option<f64>,
+    grid_opacity: Option<f64>,
+    max_value: Option<f64>,
+    nice_domain: Option<bool>,
     custom_radii: Option<Vec<f64>>,
     show_radius_axis: bool,
     radius_axis_angle_deg: Option<f64>,
+    radius_axis_color: Option<String>,
     spoke_label_renderer: Option<SpokeLabelRenderer>,
     show_labels: bool,
     show_dots: bool,
+    dot_radius: f64,
     fill_opacity: f64,
     series_fill_opacities: Option<Vec<(String, f64)>>,
     stroke_width: f64,
@@ -140,13 +174,53 @@ fn RadarChartBody(props: RadarChartBodyProps) -> Element {
     };
 
     let (w, h) = *ctx.canvas_size.read();
-    let cx = w * 0.5;
-    let cy = h * 0.5;
-    let max_radius = (w.min(h) * 0.5 - 32.0).max(20.0);
+    let (mt, mr, mb, ml) = if let Some((t, r, b, l)) = props.margin {
+        (
+            if t.is_finite() { t } else { 0.0 },
+            if r.is_finite() { r } else { 0.0 },
+            if b.is_finite() { b } else { 0.0 },
+            if l.is_finite() { l } else { 0.0 },
+        )
+    } else if let Some(pad) = props.padding {
+        (pad.top, pad.right, pad.bottom, pad.left)
+    } else {
+        (5.0, 5.0, 5.0, 5.0)
+    };
+    let inner_w = (w - ml - mr).max(0.0);
+    let inner_h = (h - mt - mb).max(0.0);
+    let cx = ml + inner_w * 0.5;
+    let cy = mt + inner_h * 0.5;
+    let max_radius = (0.80 * (inner_w.min(inner_h) * 0.5)).max(20.0);
 
-    let (anchors, kb_targets) = {
+    let (effective_max, anchors, kb_targets) = {
         let dataset = ctx.dataset.read();
         let config = ctx.config.read();
+
+        let effective_max = if let Some(explicit) =
+            props.max_value.filter(|v| v.is_finite() && *v > 0.0)
+        {
+            Some(explicit)
+        } else if props.nice_domain.unwrap_or(true) {
+            let mut raw_max = 0.0_f64;
+            for row in &dataset.rows {
+                for key in &resolved_series {
+                    if let Some(val) = row.try_value_for(key)
+                        && val.is_finite()
+                        && val > raw_max
+                    {
+                        raw_max = val;
+                    }
+                }
+            }
+            if raw_max > 0.0 {
+                compute_exact_nice_ticks(0.0, raw_max, 5).last().copied()
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
         let layout = compute_radar_layout(
             &dataset,
             &resolved_series,
@@ -156,7 +230,7 @@ fn RadarChartBody(props: RadarChartBodyProps) -> Element {
                 radius: max_radius,
                 levels: props.grid_levels.max(1),
                 grid_shape: props.grid_shape,
-                max_value: None,
+                max_value: effective_max,
                 label_offset: 14.0,
                 start_angle_deg: 0.0,
             },
@@ -203,7 +277,7 @@ fn RadarChartBody(props: RadarChartBodyProps) -> Element {
             });
         }
 
-        (anchors, targets)
+        (effective_max, anchors, targets)
     };
 
     let hit_spec = PointerHitSpec::PolarRadar {
@@ -215,25 +289,27 @@ fn RadarChartBody(props: RadarChartBodyProps) -> Element {
 
     let eff_show_rings = props.show_rings.unwrap_or(props.show_grid);
     let eff_show_spokes = props.show_spokes.unwrap_or(props.show_grid);
-    let mount_grid =
-        eff_show_rings || eff_show_spokes || props.show_labels || props.show_radius_axis;
+    let mount_bg_grid = eff_show_rings || eff_show_spokes || props.show_labels;
 
     rsx! {
         Svg {
-            if mount_grid {
+            if mount_bg_grid {
                 RadarGrid {
                     levels: props.grid_levels,
                     shape: props.grid_shape,
                     cx: Some(cx),
                     cy: Some(cy),
                     max_radius: Some(max_radius),
+                    max_value: effective_max,
                     show_rings: eff_show_rings,
                     show_spokes: eff_show_spokes,
                     show_labels: props.show_labels,
                     grid_fill: props.grid_fill,
                     grid_fill_opacity: props.grid_fill_opacity,
+                    grid_stroke_opacity: props.grid_stroke_opacity,
+                    grid_opacity: props.grid_opacity,
                     custom_radii: props.custom_radii,
-                    show_radius_axis: props.show_radius_axis,
+                    show_radius_axis: false,
                     radius_axis_angle_deg: props.radius_axis_angle_deg,
                     spoke_label_renderer: props.spoke_label_renderer,
                 }
@@ -249,10 +325,29 @@ fn RadarChartBody(props: RadarChartBodyProps) -> Element {
                 cx: Some(cx),
                 cy: Some(cy),
                 max_radius: Some(max_radius),
+                max_value: effective_max,
                 fill_opacity: props.fill_opacity,
                 series_fill_opacities: props.series_fill_opacities,
                 stroke_width: props.stroke_width,
                 show_dots: props.show_dots,
+                dot_radius: props.dot_radius,
+            }
+            if props.show_radius_axis {
+                RadarGrid {
+                    levels: props.grid_levels,
+                    shape: props.grid_shape,
+                    cx: Some(cx),
+                    cy: Some(cy),
+                    max_radius: Some(max_radius),
+                    max_value: effective_max,
+                    show_rings: false,
+                    show_spokes: false,
+                    show_labels: false,
+                    show_radius_axis: true,
+                    radius_axis_angle_deg: props.radius_axis_angle_deg,
+                    radius_axis_color: props.radius_axis_color,
+                    radius_axis_include_zero: true,
+                }
             }
             {props.above_marks}
         }
@@ -288,6 +383,8 @@ pub fn RadarChart(props: RadarChartProps) -> Element {
             attributes: with_default_slot(props.attributes, "chart-radar"),
             RadarChartBody {
                 series: props.series,
+                padding: props.padding,
+                margin: props.margin,
                 grid_levels: props.grid_levels,
                 grid_shape: props.grid_shape,
                 show_grid: props.show_grid,
@@ -295,12 +392,18 @@ pub fn RadarChart(props: RadarChartProps) -> Element {
                 show_spokes: props.show_spokes,
                 grid_fill: props.grid_fill,
                 grid_fill_opacity: props.grid_fill_opacity,
+                grid_stroke_opacity: props.grid_stroke_opacity,
+                grid_opacity: props.grid_opacity,
+                max_value: props.max_value,
+                nice_domain: props.nice_domain,
                 custom_radii: props.custom_radii,
                 show_radius_axis: props.show_radius_axis,
                 radius_axis_angle_deg: props.radius_axis_angle_deg,
+                radius_axis_color: props.radius_axis_color,
                 spoke_label_renderer: props.spoke_label_renderer,
                 show_labels: props.show_labels,
                 show_dots: props.show_dots,
+                dot_radius: props.dot_radius,
                 fill_opacity: props.fill_opacity,
                 series_fill_opacities: props.series_fill_opacities,
                 stroke_width: props.stroke_width,

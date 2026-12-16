@@ -9,7 +9,7 @@ use crate::charts::{
     build_cartesian_interaction, chart_class, dataset_from_prop, grid_dasharray,
     resolve_stack_mode, series_override, with_default_slot,
 };
-use crate::context::{DEFAULT_INITIAL_DIMENSION, use_chart};
+use crate::context::{DEFAULT_INITIAL_DIMENSION, try_use_chart, use_chart};
 use crate::primitives::{
     Axis, AxisCategoryFormat, AxisPlacement, AxisTickFormat, BarLabelSource, Bars, Chart, Grid,
     Highlight, KeyboardHitLayer, PointerOverlay, Rule, Svg, TooltipAnchor,
@@ -73,11 +73,11 @@ pub struct BarChartProps {
     /// Optional SVG `stroke-dashoffset` applied to the active bar's stroke.
     #[props(default)]
     pub active_stroke_dashoffset: Option<f64>,
-    /// Category band inner padding ratio (default `0.25`).
-    #[props(default = 0.25)]
+    /// Category band inner padding ratio (default `0.20`).
+    #[props(default = 0.20)]
     pub band_padding: f64,
-    /// Sub-band inner padding ratio between grouped series bars (default `0.12`).
-    #[props(default = 0.12)]
+    /// Sub-band inner padding ratio between grouped series bars (default `0.08`).
+    #[props(default = 0.08)]
     pub group_padding: f64,
     /// Renders plot gridlines when `true` (default `true`).
     #[props(default = true)]
@@ -106,6 +106,13 @@ pub struct BarChartProps {
     /// Optional pixel offset between a bar's outer edge and its label (defaults to `6.0`).
     #[props(default)]
     pub label_offset: Option<f64>,
+    /// Optional CSS color for outer bar labels (defaults to `"var(--foreground, #111827)"`).
+    #[props(default, into)]
+    pub label_color: Option<String>,
+    /// When `true` and `label_color` is `None`, outer bar labels inherit each
+    /// bar's resolved fill color via `style="color: ...;"` + `fill="currentColor"`.
+    #[props(default)]
+    pub label_inherit_bar_color: bool,
     /// Optional source for an additional label rendered inside each bar.
     #[props(default)]
     pub inside_label_source: Option<BarLabelSource>,
@@ -115,12 +122,26 @@ pub struct BarChartProps {
     /// Minimum pixel gap between visible horizontal axis ticks (default `5.0`).
     #[props(default = 5.0)]
     pub min_tick_gap: f64,
+    /// When `true`, edge-clamps the first/last horizontal axis tick anchors
+    /// (`text-anchor="start"` / `"end"`); defaults to `false` (centered ticks).
+    #[props(default)]
+    pub edge_clamp: bool,
+    /// When `true`, selects visible horizontal ticks walking backward from the
+    /// last tick (`Recharts` `preserveEnd`).
+    #[props(default)]
+    pub x_tick_preserve_end: bool,
     /// Tick label formatting for the numeric value axis.
     #[props(default)]
     pub y_tick_format: AxisTickFormat,
     /// Optional target number of ticks on the numeric value axis.
     #[props(default)]
     pub y_tick_count: Option<usize>,
+    /// Optional tick margin in CSS pixels for the bottom X axis (defaults to `10.0`).
+    #[props(default)]
+    pub x_tick_margin: Option<f64>,
+    /// Optional tick margin in CSS pixels for the left Y axis (defaults to `8.0`).
+    #[props(default)]
+    pub y_tick_margin: Option<f64>,
     /// Category label formatting for the bottom X axis.
     #[props(default)]
     pub x_category_format: AxisCategoryFormat,
@@ -170,11 +191,17 @@ struct BarChartBodyProps {
     show_labels: bool,
     label_source: BarLabelSource,
     label_offset: Option<f64>,
+    label_color: Option<String>,
+    label_inherit_bar_color: bool,
     inside_label_source: Option<BarLabelSource>,
     inside_label_color: Option<String>,
     min_tick_gap: f64,
+    edge_clamp: bool,
+    x_tick_preserve_end: bool,
     y_tick_format: AxisTickFormat,
     y_tick_count: Option<usize>,
+    x_tick_margin: Option<f64>,
+    y_tick_margin: Option<f64>,
     x_category_format: AxisCategoryFormat,
     y_category_format: AxisCategoryFormat,
     below_marks: Element,
@@ -196,12 +223,13 @@ fn BarChartBody(props: BarChartBodyProps) -> Element {
     let is_horizontal = props.orientation == BarOrientation::Horizontal;
     let effective_cursor = ctx.tooltip_cursor().unwrap_or(props.show_cursor);
     let dash = grid_dasharray(props.grid_dashed);
+    let band_padding_outer = props.band_padding * 0.5;
     let (hit_spec, kb_targets) = build_cartesian_interaction(
         &ctx,
         &resolved_series,
         true,
         props.band_padding,
-        0.1,
+        band_padding_outer,
     );
 
     rsx! {
@@ -218,9 +246,11 @@ fn BarChartBody(props: BarChartBodyProps) -> Element {
                     placement: AxisPlacement::Bottom,
                     format: if is_horizontal { props.y_tick_format.clone() } else { AxisTickFormat::Number },
                     category_format: props.x_category_format,
-                    tick_margin: 10.0,
+                    tick_margin: props.x_tick_margin.unwrap_or(10.0),
                     tick_count: if is_horizontal { props.y_tick_count } else { None },
                     min_tick_gap: Some(props.min_tick_gap),
+                    edge_clamp: props.edge_clamp,
+                    preserve_end: props.x_tick_preserve_end,
                 }
             }
             if props.show_y_axis {
@@ -228,6 +258,7 @@ fn BarChartBody(props: BarChartBodyProps) -> Element {
                     placement: AxisPlacement::Left,
                     format: if !is_horizontal { props.y_tick_format.clone() } else { AxisTickFormat::Number },
                     category_format: props.y_category_format,
+                    tick_margin: props.y_tick_margin.unwrap_or(8.0),
                     tick_count: if !is_horizontal { props.y_tick_count } else { None },
                 }
             }
@@ -259,12 +290,14 @@ fn BarChartBody(props: BarChartBodyProps) -> Element {
                 active_stroke_dasharray: props.active_stroke_dasharray,
                 active_stroke_dashoffset: props.active_stroke_dashoffset,
                 padding_inner: props.band_padding,
-                padding_outer: 0.1,
+                padding_outer: band_padding_outer,
                 group_padding: props.group_padding,
                 show_labels: props.show_labels,
                 label_source: props.label_source,
                 label_format: props.y_tick_format,
                 label_offset: props.label_offset.unwrap_or(6.0),
+                label_color: props.label_color,
+                label_inherit_bar_color: props.label_inherit_bar_color,
                 inside_label_source: props.inside_label_source,
                 inside_label_color: props.inside_label_color,
             }
@@ -289,6 +322,61 @@ pub fn BarChart(props: BarChartProps) -> Element {
     let initial_dimension = props.initial_dimension.unwrap_or(DEFAULT_INITIAL_DIMENSION);
     let class = chart_class("cx-bar-chart", props.class.as_deref());
 
+    let min_padding = if props.padding.is_none()
+        && props.show_labels
+        && props.orientation == BarOrientation::Vertical
+    {
+        let label_offset = props
+            .label_offset
+            .filter(|v| v.is_finite())
+            .unwrap_or(6.0);
+        let outer_ds = if props.data.is_empty() && !props.standalone {
+            try_use_chart().map(|c| c.dataset.read().clone())
+        } else {
+            None
+        };
+        let rows: &[ChartDatum] = if !props.data.is_empty() {
+            &props.data
+        } else if let Some(ref ds) = outer_ds {
+            &ds.rows
+        } else {
+            &[]
+        };
+        let mut has_positive = false;
+        let mut has_negative = false;
+        for row in rows {
+            for (k, val) in &row.values {
+                if !props.series.is_empty() && !props.series.iter().any(|s| s == k) {
+                    continue;
+                }
+                if val.is_finite() {
+                    if *val > 0.0 {
+                        has_positive = true;
+                    } else if *val < 0.0 {
+                        has_negative = true;
+                    }
+                }
+            }
+        }
+        let top = if has_positive || rows.is_empty() {
+            (label_offset + 14.0).max(0.0)
+        } else {
+            0.0
+        };
+        let bottom = if !props.show_x_axis && has_negative {
+            (label_offset + 16.0).max(0.0)
+        } else {
+            0.0
+        };
+        if top > 0.0 || bottom > 0.0 {
+            Some(Padding::new(top, 0.0, bottom, 0.0))
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
     rsx! {
         Chart {
             dataset,
@@ -297,12 +385,15 @@ pub fn BarChart(props: BarChartProps) -> Element {
             standalone: props.standalone,
             initial_dimension,
             padding: props.padding,
+            min_padding,
             orientation: props.orientation,
             reversed: props.reversed,
             stack_mode,
+            band_padding: (props.band_padding, props.band_padding * 0.5),
             show_x_axis: props.show_x_axis,
             show_y_axis: props.show_y_axis,
             y_tick_count: props.y_tick_count.unwrap_or(5),
+            exact_y_ticks: true,
             class,
             attributes: with_default_slot(props.attributes, "chart-bar"),
             BarChartBody {
@@ -327,11 +418,17 @@ pub fn BarChart(props: BarChartProps) -> Element {
                 show_labels: props.show_labels,
                 label_source: props.label_source,
                 label_offset: props.label_offset,
+                label_color: props.label_color,
+                label_inherit_bar_color: props.label_inherit_bar_color,
                 inside_label_source: props.inside_label_source,
                 inside_label_color: props.inside_label_color,
                 min_tick_gap: props.min_tick_gap,
+                edge_clamp: props.edge_clamp,
+                x_tick_preserve_end: props.x_tick_preserve_end,
                 y_tick_format: props.y_tick_format,
                 y_tick_count: props.y_tick_count,
+                x_tick_margin: props.x_tick_margin,
+                y_tick_margin: props.y_tick_margin,
                 x_category_format: props.x_category_format,
                 y_category_format: props.y_category_format,
                 below_marks: props.below_marks,

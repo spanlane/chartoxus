@@ -47,7 +47,8 @@ pub fn Highlight(props: HighlightProps) -> Element {
 
     let layout = *ctx.layout.read();
     let orientation = *ctx.orientation.read();
-    let band_scale = ctx.category_band_scale(0.2, 0.1);
+    let (band_pad_inner, band_pad_outer) = *ctx.band_padding.read();
+    let band_scale = ctx.category_band_scale(band_pad_inner, band_pad_outer);
     let point_scale = ctx.category_point_scale(0.0);
     let anchor = interaction.anchor.or(interaction.pinned_anchor);
 
@@ -665,8 +666,8 @@ pub struct TooltipAnchorProps {
     /// used for edge flip/clamp math (default `(150.0, 84.0)`).
     #[props(default = (150.0, 84.0))]
     pub tooltip_size: (f64, f64),
-    /// Pixel spacing between the active anchor and the tooltip box (default `12.0`).
-    #[props(default = 12.0)]
+    /// Pixel spacing between the active anchor and the tooltip box (default `10.0`).
+    #[props(default = 10.0)]
     pub gap: f64,
     /// CSS transform transition duration in milliseconds when the tooltip moves
     /// between anchors (default `400`; `0` disables CSS transition).

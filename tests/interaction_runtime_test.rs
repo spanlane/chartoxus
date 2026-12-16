@@ -112,7 +112,7 @@ fn tooltip_anchor_pixel_clamp_and_suppressed_behavior() {
         .map(|part| part.trim().trim_end_matches("px").parse::<f64>().unwrap())
         .collect();
     assert_eq!(coords.len(), 2);
-    // Clamped inside [plot_x, plot_x + plot_width - 140] => <= 400 - 12 - 140 = 248.
+    // Clamped inside [plot_x, plot_x + plot_width - 140] => <= 400 - 5 - 140 = 255.
     assert!(
         coords[0] >= 40.0 && coords[0] <= 260.0,
         "expected flipped/clamped X in [40, 260], got {}",
@@ -1026,12 +1026,12 @@ fn highlight_point_scale_aligns_in_vertical_and_horizontal_orientations() {
     let mut vdom_v = VirtualDom::new(VerticalPointHighlightApp);
     vdom_v.rebuild_in_place();
     let html_v = dioxus_ssr::render(&vdom_v);
-    // Default padding left = 48.0 -> PointScale index 0 sits exactly at x = 48.00.
+    // Default padding left = 60.0 -> PointScale index 0 sits exactly at x = 60.00.
     assert!(
         html_v.contains("data-chart-highlight-line")
-            && html_v.contains(r#"x1="48.00""#)
-            && html_v.contains(r#"x2="48.00""#),
-        "Vertical Point Highlight index 0 must sit at plot_x=48.00; got: {html_v}"
+            && html_v.contains(r#"x1="60.00""#)
+            && html_v.contains(r#"x2="60.00""#),
+        "Vertical Point Highlight index 0 must sit at plot_x=60.00; got: {html_v}"
     );
 
     #[component]
@@ -1068,9 +1068,65 @@ fn highlight_point_scale_aligns_in_vertical_and_horizontal_orientations() {
     vdom_h.rebuild_in_place();
     vdom_h.render_immediate(&mut dioxus::core::NoOpMutations);
     let html_h = dioxus_ssr::render(&vdom_h);
-    // Default padding top = 12.0 -> PointScale index 0 sits exactly at y = 12.00.
+    // Default padding top = 5.0 -> PointScale index 0 sits exactly at y = 5.00.
     assert!(
-        html_h.contains(r#"y1="12.00""#) && html_h.contains(r#"y2="12.00""#),
-        "Horizontal Point Highlight index 0 must sit at plot_y=12.00; got: {html_h}"
+        html_h.contains(r#"y1="5.00""#) && html_h.contains(r#"y2="5.00""#),
+        "Horizontal Point Highlight index 0 must sit at plot_y=5.00; got: {html_h}"
+    );
+}
+
+#[test]
+fn track4_slice2_radial_stacked_single_row_pointer_hit_returns_row0_none_series() {
+    let ds = ChartDataset::from_datums(vec![
+        ChartDatum::new("january")
+            .with_value("mobile", 570.0)
+            .with_value("desktop", 1260.0),
+    ]);
+    let keys = vec!["mobile".to_owned(), "desktop".to_owned()];
+    let bars = chartoxus::compute_stacked_radial_bars(
+        &ds,
+        &keys,
+        &chartcore::RadialLayoutParams {
+            cx: 125.0,
+            cy: 125.0,
+            inner_radius: 80.0,
+            outer_radius: 110.0,
+            start_angle_deg: 90.0,
+            end_angle_deg: -90.0,
+            corner_radius: 5.0,
+            ring_gap: 4.0,
+            bar_category_gap: 0.0,
+            max_value: None,
+            stacked: true,
+        },
+    );
+    assert_eq!(bars.len(), 2);
+
+    let spec = PointerHitSpec::PolarRadial {
+        cx: 125.0,
+        cy: 125.0,
+        bars: bars.clone(),
+        hit_track: false,
+    };
+
+    let dummy_layout = chartcore::CartesianLayout::new(
+        250.0,
+        250.0,
+        chartcore::Padding::new(0.0, 0.0, 0.0, 0.0),
+    );
+
+    // Hit inside segment 0 (mobile) and segment 1 (desktop) via their centroids.
+    for (i, bar) in bars.iter().enumerate() {
+        let hit = spec.resolve_with_series(bar.centroid.0, bar.centroid.1, &dummy_layout);
+        assert!(
+            matches!(hit, Some((0, None, _))),
+            "stacked single-row radial segment {i} must resolve to (index=0, series=None); got: {hit:?}"
+        );
+    }
+
+    // Center hole must return None.
+    assert!(
+        spec.resolve_with_series(125.0, 125.0, &dummy_layout)
+            .is_none()
     );
 }

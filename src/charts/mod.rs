@@ -216,9 +216,39 @@ pub(crate) fn build_cartesian_interaction(
             continue;
         };
 
-        // Pick representative anchor value: stacked outer extent when stacked,
-        // otherwise the largest-magnitude finite value across active series.
-        let rep_val: Option<f64> = if let Some(ref stack) = stacked {
+        // Pick representative anchor value:
+        // - For band-aligned bar charts (`band_aligned == true`), use the mean
+        //   of bar segment value midpoints (matching Recharts
+        //   `selectTooltipCoordinate` below/above flip on all bar/tooltip
+        //   charts; live pointer hover still tracks pointer coordinates).
+        // - For point-aligned charts (area/line), use stacked outer extent when
+        //   stacked, otherwise the largest-magnitude finite value across active
+        //   series.
+        let rep_val: Option<f64> = if band_aligned {
+            let mut sum = 0.0_f64;
+            let mut count = 0_usize;
+            if let Some(ref stack) = stacked {
+                for k in series_keys {
+                    if let Some((y0, y1)) = stack.interval(k, row_idx)
+                        && y0.is_finite()
+                        && y1.is_finite()
+                    {
+                        sum += (y0 + y1) * 0.5;
+                        count += 1;
+                    }
+                }
+            } else {
+                for k in series_keys {
+                    if let Some(v) = row.try_value_for(k)
+                        && v.is_finite()
+                    {
+                        sum += v * 0.5;
+                        count += 1;
+                    }
+                }
+            }
+            (count > 0).then(|| sum / count as f64)
+        } else if let Some(ref stack) = stacked {
             series_keys
                 .iter()
                 .filter_map(|k| stack.interval(k, row_idx))

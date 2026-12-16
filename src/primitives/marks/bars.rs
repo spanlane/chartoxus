@@ -4,6 +4,7 @@
 
 use chartcore::{
     BarCornerMode, BarLayoutParams, BarOrientation, StackMode, compute_bars_with_corner_mode,
+    sanitize_css_value,
 };
 use dioxus::prelude::*;
 
@@ -81,6 +82,13 @@ pub struct BarsProps {
     /// Pixel offset between a bar's outer edge and its value label (default `6.0`).
     #[props(default = 6.0)]
     pub label_offset: f64,
+    /// Optional CSS color for outer bar labels (defaults to `"var(--foreground, #111827)"`).
+    #[props(default, into)]
+    pub label_color: Option<String>,
+    /// When `true` and `label_color` is `None`, outer bar labels inherit each
+    /// bar's resolved fill color via `style="color: ...;"` + `fill="currentColor"`.
+    #[props(default)]
+    pub label_inherit_bar_color: bool,
     /// Optional source for an additional label rendered inside each bar.
     #[props(default)]
     pub inside_label_source: Option<BarLabelSource>,
@@ -135,6 +143,10 @@ pub fn Bars(props: BarsProps) -> Element {
     let active_stroke_width = props
         .active_stroke_width
         .filter(|w| w.is_finite() && *w > 0.0);
+    let explicit_label_color = props
+        .label_color
+        .as_deref()
+        .and_then(sanitize_css_value);
     let inside_label_color = props
         .inside_label_color
         .as_deref()
@@ -214,6 +226,14 @@ pub fn Bars(props: BarsProps) -> Element {
                                     "central",
                                 ),
                             };
+                            let effective_label_color = if let Some(ref explicit) = explicit_label_color {
+                                explicit.as_str()
+                            } else if props.label_inherit_bar_color {
+                                color.as_str()
+                            } else {
+                                "var(--foreground, #111827)"
+                            };
+                            let label_style = format!("color: {effective_label_color};");
                             Some(rsx! {
                                 text {
                                     "data-chart-bar-label": "",
@@ -225,7 +245,7 @@ pub fn Bars(props: BarsProps) -> Element {
                                     text_anchor: "{anchor}",
                                     dominant_baseline: "{baseline}",
                                     font_size: "12",
-                                    style: "color: var(--foreground, #111827);",
+                                    style: "{label_style}",
                                     fill: "currentColor",
                                     "{label_text}"
                                 }

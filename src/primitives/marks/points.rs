@@ -1,6 +1,6 @@
 //! `<Points>` standalone SVG point marker primitive.
 
-use chartcore::format_chart_number;
+use chartcore::{format_chart_number, sanitize_css_value};
 use dioxus::prelude::*;
 
 use crate::context::use_chart;
@@ -20,6 +20,16 @@ pub struct PointsProps {
     /// Marker circle radius in CSS pixels (default `4.0`).
     #[props(default = 4.0)]
     pub radius: f64,
+    /// Optional radius of the active (hovered/pinned) dot in CSS pixels
+    /// (defaults to `radius + 1.0`).
+    #[props(default)]
+    pub active_dot_radius: Option<f64>,
+    /// Optional stroke width applied to dot `<circle>` elements.
+    #[props(default)]
+    pub dot_stroke_width: Option<f64>,
+    /// Optional CSS stroke color for dot `<circle>` elements when `dot_stroke_width > 0.0`.
+    #[props(default, into)]
+    pub dot_stroke_color: Option<String>,
     /// When `true`, aligns category coordinates with `<Bars>` band centers.
     #[props(default)]
     pub band_aligned: bool,
@@ -83,8 +93,16 @@ pub fn Points(props: PointsProps) -> Element {
     } else {
         4.0
     };
-    let halo_outer_r = radius + 4.0;
-    let halo_inner_r = radius + 1.0;
+    let active_r = props
+        .active_dot_radius
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .unwrap_or(radius + 1.0);
+    let halo_outer_r = active_r.max(radius) + 3.0;
+    let dot_stroke_width = props.dot_stroke_width.filter(|v| v.is_finite() && *v > 0.0);
+    let dot_stroke_color = props
+        .dot_stroke_color
+        .as_deref()
+        .and_then(sanitize_css_value);
     let label_offset = props
         .label_offset
         .filter(|v| v.is_finite())
@@ -103,7 +121,6 @@ pub fn Points(props: PointsProps) -> Element {
                         series_key,
                         props.dimmed_opacity,
                     );
-                    let single_series = series_keys.len() == 1;
                     let dom_key = format!("points-{series_idx}-{series_key}");
 
                     rsx! {
@@ -127,12 +144,11 @@ pub fn Points(props: PointsProps) -> Element {
                                             &value_scale,
                                         ) {
                                             {
-                                                let override_color =
-                                                    if props.use_datum_colors || single_series {
-                                                        row.color.as_deref()
-                                                    } else {
-                                                        None
-                                                    };
+                                                let override_color = if props.use_datum_colors {
+                                                    row.color.as_deref()
+                                                } else {
+                                                    None
+                                                };
                                                 let color = resolve_mark_color(
                                                     series_key,
                                                     series_idx,
@@ -182,6 +198,24 @@ pub fn Points(props: PointsProps) -> Element {
                                                     None
                                                 };
 
+                                                let show_active_marker = is_active
+                                                    && (props.show_active_dot
+                                                        || props.show_active_halo);
+                                                let dot_circle_r = if show_active_marker {
+                                                    active_r
+                                                } else {
+                                                    radius
+                                                };
+                                                let same_color_stroke = dot_stroke_width
+                                                    .filter(|_| dot_stroke_color.is_none());
+                                                let sibling_stroke = dot_stroke_width.and_then(
+                                                    |sw| {
+                                                        dot_stroke_color
+                                                            .as_ref()
+                                                            .map(|c| (sw, c.clone()))
+                                                    },
+                                                );
+
                                                 rsx! {
                                                     g {
                                                         key: "pt-{series_idx}-{row_idx}",
@@ -201,23 +235,49 @@ pub fn Points(props: PointsProps) -> Element {
                                                         }
                                                         if let Some(dot_el) = custom_dot {
                                                             {dot_el}
+                                                            if show_active_marker {
+                                                                circle {
+                                                                    "data-chart-active-dot": "",
+                                                                    "data-series": "{series_key}",
+                                                                    "data-index": "{row_idx}",
+                                                                    "data-active": "true",
+                                                                    class: "cx-active-dot",
+                                                                    cx: "{px:.2}",
+                                                                    cy: "{py:.2}",
+                                                                    r: "{active_r:.2}",
+                                                                    fill: "currentColor",
+                                                                    stroke: "none",
+                                                                }
+                                                            }
                                                         } else if props.show_dots {
                                                             circle {
                                                                 "data-chart-point": "",
-                                                                "data-chart-active-dot": (is_active && (props.show_active_dot || props.show_active_halo)).then_some(""),
+                                                                "data-chart-active-dot": show_active_marker.then_some(""),
                                                                 "data-series": "{series_key}",
                                                                 "data-index": "{row_idx}",
                                                                 "data-active": if is_active { "true" } else { "false" },
                                                                 class: "cx-point",
                                                                 cx: "{px:.2}",
                                                                 cy: "{py:.2}",
-                                                                r: if is_active && (props.show_active_dot || props.show_active_halo) {
-                                                                    format!("{halo_inner_r:.2}")
-                                                                } else {
-                                                                    format!("{radius:.2}")
-                                                                },
+                                                                r: "{dot_circle_r:.2}",
                                                                 fill: "currentColor",
-                                                                stroke: "none",
+                                                                stroke: if same_color_stroke.is_some() { "currentColor" } else { "none" },
+                                                                stroke_width: same_color_stroke.map(|sw| format!("{sw}")),
+                                                            }
+                                                            if let Some((sw, sc)) = sibling_stroke {
+                                                                circle {
+                                                                    "data-chart-point-stroke": "",
+                                                                    "data-series": "{series_key}",
+                                                                    "data-index": "{row_idx}",
+                                                                    class: "cx-point-stroke",
+                                                                    cx: "{px:.2}",
+                                                                    cy: "{py:.2}",
+                                                                    r: "{dot_circle_r:.2}",
+                                                                    fill: "none",
+                                                                    style: "color: {sc};",
+                                                                    stroke: "currentColor",
+                                                                    stroke_width: "{sw}",
+                                                                }
                                                             }
                                                         }
                                                         {label_el}

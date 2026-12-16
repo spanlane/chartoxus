@@ -7,7 +7,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use chartcore::{
     ActiveAnchor, BandScale, BarOrientation, CartesianLayout, ChartConfig, ChartDataset,
     ChartInteractionState, InteractionAction, LinearScale, Padding, PointScale, StackMode,
-    compute_nice_domain_ticks, compute_stack, format_chart_number, sanitize_css_ident,
+    compute_exact_nice_ticks, compute_nice_domain_ticks, compute_stack, format_chart_number,
+    sanitize_css_ident,
 };
 use dioxus::prelude::*;
 
@@ -113,11 +114,16 @@ pub(crate) fn compute_value_domain_and_ticks(
     stack_mode: StackMode,
     tick_count: usize,
     include_zero: bool,
+    exact_y_ticks: bool,
 ) -> ((f64, f64), Vec<f64>) {
     let effective_ticks = tick_count.max(2);
 
     if stack_mode == StackMode::Expand {
-        let ticks = compute_nice_domain_ticks(0.0, 1.0, effective_ticks);
+        let ticks = if exact_y_ticks {
+            compute_exact_nice_ticks(0.0, 1.0, effective_ticks)
+        } else {
+            compute_nice_domain_ticks(0.0, 1.0, effective_ticks)
+        };
         return ((0.0, 1.0), ticks);
     }
 
@@ -158,6 +164,15 @@ pub(crate) fn compute_value_domain_and_ticks(
         }
     }
 
+    if exact_y_ticks {
+        let ticks = compute_exact_nice_ticks(min_v, max_v, effective_ticks);
+        if let (Some(&first), Some(&last)) = (ticks.first(), ticks.last())
+            && first < last
+        {
+            return ((first, last), ticks);
+        }
+    }
+
     let nice_scale = LinearScale::new((min_v, max_v), (0.0, 1.0)).nice(effective_ticks);
     let domain = nice_scale.domain();
     let ticks = nice_scale.ticks(effective_ticks);
@@ -165,8 +180,10 @@ pub(crate) fn compute_value_domain_and_ticks(
 }
 
 /// Computes the [`CartesianLayout`] for the given canvas size, orientation,
-/// ticks, category labels, axis flags, and optional explicit padding.
+/// ticks, category labels, axis flags, optional explicit padding, and optional
+/// minimum per-side padding floor.
 #[must_use]
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn compute_cartesian_layout(
     canvas_size: (f64, f64),
     orientation: BarOrientation,
@@ -175,6 +192,7 @@ pub(crate) fn compute_cartesian_layout(
     show_x_axis: bool,
     show_y_axis: bool,
     explicit_padding: Option<Padding>,
+    min_padding: Option<Padding>,
 ) -> CartesianLayout {
     let (width, height) = canvas_size;
     if let Some(pad) = explicit_padding {
@@ -189,14 +207,24 @@ pub(crate) fn compute_cartesian_layout(
         BarOrientation::Horizontal => category_labels.to_vec(),
     };
 
-    CartesianLayout::estimate_from_y_labels(
+    let layout = CartesianLayout::estimate_from_y_labels(
         width,
         height,
         &y_labels,
         show_x_axis,
         show_y_axis,
         None,
-    )
+    );
+    if let Some(min_pad) = min_padding {
+        let pad = Padding::new(
+            layout.padding.top.max(min_pad.top),
+            layout.padding.right.max(min_pad.right),
+            layout.padding.bottom.max(min_pad.bottom),
+            layout.padding.left.max(min_pad.left),
+        );
+        return CartesianLayout::new(width, height, pad);
+    }
+    layout
 }
 
 /// Non-generic reactive chart state provided via Dioxus context and consumed by
@@ -218,10 +246,10 @@ pub struct ChartContext {
     pub measured: Signal<bool>,
     /// Whether the `<Chart>` root element has fired `onmounted` on a live host.
     pub(crate) host_mounted: Signal<bool>,
-    /// Non-reactive snapshot of `(explicit_padding, show_x_axis, show_y_axis)`
+    /// Non-reactive snapshot of `(explicit_padding, min_padding, show_x_axis, show_y_axis)`
     /// used by [`Self::set_canvas_size`] to recompute `padding` and `layout`
     /// synchronously in a single VDOM update.
-    pub(crate) layout_opts: CopyValue<(Option<Padding>, bool, bool)>,
+    pub(crate) layout_opts: CopyValue<(Option<Padding>, Option<Padding>, bool, bool)>,
     /// Active per-side padding around the inner plot area.
     pub padding: Signal<Padding>,
     /// Computed cartesian plot layout in CSS pixels.
@@ -233,6 +261,9 @@ pub struct ChartContext {
     pub reversed: Signal<bool>,
     /// Series stacking mode (`None`, `Stacked`, `Expand`, `Diverging`).
     pub stack_mode: Signal<StackMode>,
+    /// Active category band padding `(padding_inner, padding_outer)` shared by
+    /// `<Bars>`, `<Axis>`, `<Grid>`, and `<Highlight>` (default `(0.20, 0.10)`).
+    pub band_padding: Signal<(f64, f64)>,
     /// Resolved nice numeric value domain `(min, max)`.
     pub value_domain: Signal<(f64, f64)>,
     /// Resolved nice numeric value ticks.
@@ -483,7 +514,7 @@ impl ChartContext {
             self.dataset.try_peek(),
             self.layout_opts.try_peek(),
         ) {
-            let (explicit_padding, show_x_axis, show_y_axis) = *opts;
+            let (explicit_padding, min_padding, show_x_axis, show_y_axis) = *opts;
             let labels: Vec<String> = ds.rows.iter().map(|r| r.label.clone()).collect();
             let next_layout = compute_cartesian_layout(
                 (width, height),
@@ -493,6 +524,7 @@ impl ChartContext {
                 show_x_axis,
                 show_y_axis,
                 explicit_padding,
+                min_padding,
             );
             let next_padding = next_layout.padding;
             if self
@@ -600,7 +632,7 @@ pub fn provide_chart_context(
     let initial_id = id.unwrap_or_else(next_chart_id);
     let series_keys = resolve_series_keys(&config, &dataset);
     let (init_domain, init_ticks) =
-        compute_value_domain_and_ticks(&dataset, &series_keys, StackMode::None, 5, true);
+        compute_value_domain_and_ticks(&dataset, &series_keys, StackMode::None, 5, true, false);
     let init_labels: Vec<String> = dataset.rows.iter().map(|r| r.label.clone()).collect();
     let init_layout = compute_cartesian_layout(
         dim,
@@ -609,6 +641,7 @@ pub fn provide_chart_context(
         &init_labels,
         true,
         true,
+        None,
         None,
     );
     let init_padding = init_layout.padding;
@@ -619,12 +652,13 @@ pub fn provide_chart_context(
     let canvas_size = use_signal(|| dim);
     let measured = use_signal(|| false);
     let host_mounted = use_signal(|| false);
-    let layout_opts = use_hook(|| CopyValue::new((None, true, true)));
+    let layout_opts = use_hook(|| CopyValue::new((None, None, true, true)));
     let padding = use_signal(|| init_padding);
     let layout = use_signal(|| init_layout);
     let orientation = use_signal(|| BarOrientation::Vertical);
     let reversed = use_signal(|| false);
     let stack_mode = use_signal(|| StackMode::None);
+    let band_padding = use_signal(|| (0.20_f64, 0.10_f64));
     let value_domain = use_signal(|| init_domain);
     let value_ticks = use_signal(|| init_ticks);
     let interaction = use_signal(ChartInteractionState::new);
@@ -649,6 +683,7 @@ pub fn provide_chart_context(
         orientation,
         reversed,
         stack_mode,
+        band_padding,
         value_domain,
         value_ticks,
         interaction,

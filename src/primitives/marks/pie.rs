@@ -137,7 +137,8 @@ pub struct PieProps {
     /// Optional controlled active slice index (takes precedence over `ctx.active_index()`).
     #[props(default)]
     pub active_index: Option<usize>,
-    /// Optional detached outer halo ring `(inner_offset, outer_offset)` around the active slice.
+    /// Optional detached outer halo ring `(inner_offset, outer_offset)` around the active slice,
+    /// measured relative to base `outer_radius` (not expanded `outer_radius + active_outer_radius_offset`).
     #[props(default)]
     pub active_ring_offsets: Option<(f64, f64)>,
     /// Optional Blitz-safe sibling stroke width in CSS pixels (`None` omits stroke `<path>`).
@@ -173,6 +174,10 @@ pub struct PieProps {
     /// Optional radial offset in CSS pixels for `PieLabelPosition::Outside` (defaults to `14.0`).
     #[props(default)]
     pub label_offset: Option<f64>,
+    /// Optional connector line length in CSS pixels beyond `outer_radius`
+    /// (defaults to `label_offset` when `None`).
+    #[props(default)]
+    pub label_line_length: Option<f64>,
     /// Renders a connector line from slice outer edge to outside label when `true`.
     #[props(default)]
     pub show_label_line: bool,
@@ -272,6 +277,10 @@ pub fn Pie(props: PieProps) -> Element {
         .label_offset
         .filter(|v| v.is_finite())
         .unwrap_or(14.0);
+    let line_len = props
+        .label_line_length
+        .filter(|v| v.is_finite())
+        .unwrap_or(outside_offset);
     let group_class = merge_class("cx-pie", props.class.as_deref());
 
     rsx! {
@@ -307,8 +316,8 @@ pub fn Pie(props: PieProps) -> Element {
                             && inner_off.is_finite()
                             && outer_off.is_finite()
                         {
-                            let r_in = (slice.outer_radius + inner_off).max(0.0);
-                            let r_out = (slice.outer_radius + outer_off).max(r_in);
+                            let r_in = (outer_radius + inner_off).max(0.0);
+                            let r_out = (outer_radius + outer_off).max(r_in);
                             if r_out > r_in {
                                 build_arc_path(ArcParams {
                                     cx,
@@ -346,25 +355,32 @@ pub fn Pie(props: PieProps) -> Element {
                                 (slice.centroid.0, slice.centroid.1, "middle", None)
                             }
                             PieLabelPosition::Outside => {
-                                let (edge_pt, label_pt, text_anchor) = arc_outer_label_point(
-                                    ArcParams {
-                                        cx,
-                                        cy,
-                                        inner_radius: slice.inner_radius,
-                                        outer_radius: slice.outer_radius,
-                                        start_angle: slice.start_angle,
-                                        end_angle: slice.end_angle,
-                                        pad_angle: slice.pad_angle,
-                                        pad_radius: None,
-                                        corner_radius: props.corner_radius,
-                                    },
-                                    outside_offset,
-                                );
+                                let arc_params = ArcParams {
+                                    cx,
+                                    cy,
+                                    inner_radius: slice.inner_radius,
+                                    outer_radius: slice.outer_radius,
+                                    start_angle: slice.start_angle,
+                                    end_angle: slice.end_angle,
+                                    pad_angle: slice.pad_angle,
+                                    pad_radius: None,
+                                    corner_radius: props.corner_radius,
+                                };
+                                let (edge_pt, label_pt, text_anchor) =
+                                    arc_outer_label_point(arc_params, outside_offset);
+                                let line_end =
+                                    if (line_len - outside_offset).abs() < f64::EPSILON {
+                                        label_pt
+                                    } else {
+                                        let (_, end_pt, _) =
+                                            arc_outer_label_point(arc_params, line_len);
+                                        end_pt
+                                    };
                                 (
                                     label_pt.0,
                                     label_pt.1,
                                     text_anchor.as_svg_attr(),
-                                    props.show_label_line.then_some((edge_pt, label_pt)),
+                                    props.show_label_line.then_some((edge_pt, line_end)),
                                 )
                             }
                         };

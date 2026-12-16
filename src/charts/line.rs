@@ -57,6 +57,19 @@ pub struct LineChartProps {
     /// Radius of vertex dots in CSS pixels (default `3.5`).
     #[props(default = 3.5)]
     pub dot_radius: f64,
+    /// Optional radius of the active (hovered/pinned) vertex dot in CSS pixels
+    /// (defaults to `dot_radius + 1.0`).
+    #[props(default)]
+    pub active_dot_radius: Option<f64>,
+    /// Renders an active vertex dot at `ctx.active_index()` when `true` (default `true`).
+    #[props(default = true)]
+    pub show_active_dot: bool,
+    /// Optional stroke width applied to vertex dot `<circle>` elements.
+    #[props(default)]
+    pub dot_stroke_width: Option<f64>,
+    /// Optional CSS stroke color for vertex dots when `dot_stroke_width > 0.0`.
+    #[props(default, into)]
+    pub dot_stroke_color: Option<String>,
     /// When `true`, uses per-datum `row.color` overrides for dot markers.
     #[props(default)]
     pub use_datum_colors_for_dots: bool,
@@ -90,6 +103,14 @@ pub struct LineChartProps {
     /// Minimum pixel gap between visible X-axis ticks (default `5.0`).
     #[props(default = 5.0)]
     pub min_tick_gap: f64,
+    /// When `true`, edge-clamps the first/last horizontal axis tick anchors
+    /// (`text-anchor="start"` / `"end"`); defaults to `false` (centered ticks).
+    #[props(default)]
+    pub edge_clamp: bool,
+    /// When `true`, selects visible horizontal ticks walking backward from the
+    /// last tick (`Recharts` `preserveEnd`).
+    #[props(default)]
+    pub x_tick_preserve_end: bool,
     /// Renders an SVG hover/pin `<Highlight>` cursor line when `true` (default `true`).
     #[props(default = true)]
     pub show_cursor: bool,
@@ -102,6 +123,12 @@ pub struct LineChartProps {
     /// Optional target number of ticks on the Y value axis.
     #[props(default)]
     pub y_tick_count: Option<usize>,
+    /// Optional tick margin in CSS pixels for the bottom X axis (defaults to `8.0`).
+    #[props(default)]
+    pub x_tick_margin: Option<f64>,
+    /// Optional tick margin in CSS pixels for the left Y axis (defaults to `8.0`).
+    #[props(default)]
+    pub y_tick_margin: Option<f64>,
     /// Category label formatting for the bottom X axis.
     #[props(default)]
     pub x_category_format: AxisCategoryFormat,
@@ -131,6 +158,10 @@ struct LineChartBodyProps {
     curve: CurveKind,
     show_dots: bool,
     dot_radius: f64,
+    active_dot_radius: Option<f64>,
+    show_active_dot: bool,
+    dot_stroke_width: Option<f64>,
+    dot_stroke_color: Option<String>,
     use_datum_colors_for_dots: bool,
     dot_renderer: Option<Callback<(usize, f64, f64, String), Element>>,
     show_labels: bool,
@@ -142,10 +173,14 @@ struct LineChartBodyProps {
     show_x_axis: bool,
     show_y_axis: bool,
     min_tick_gap: f64,
+    edge_clamp: bool,
+    x_tick_preserve_end: bool,
     show_cursor: bool,
     stroke_width: f64,
     y_tick_format: AxisTickFormat,
     y_tick_count: Option<usize>,
+    x_tick_margin: Option<f64>,
+    y_tick_margin: Option<f64>,
     x_category_format: AxisCategoryFormat,
     below_marks: Element,
     above_marks: Element,
@@ -186,13 +221,17 @@ fn LineChartBody(props: LineChartBodyProps) -> Element {
                     placement: AxisPlacement::Bottom,
                     category_format: props.x_category_format,
                     category_scale: AxisCategoryScale::Point,
+                    tick_margin: props.x_tick_margin.unwrap_or(8.0),
                     min_tick_gap: Some(props.min_tick_gap),
+                    edge_clamp: props.edge_clamp,
+                    preserve_end: props.x_tick_preserve_end,
                 }
             }
             if props.show_y_axis {
                 Axis {
                     placement: AxisPlacement::Left,
                     format: props.y_tick_format,
+                    tick_margin: props.y_tick_margin.unwrap_or(8.0),
                     tick_count: props.y_tick_count,
                 }
             }
@@ -217,14 +256,19 @@ fn LineChartBody(props: LineChartBodyProps) -> Element {
                 curve: props.curve,
                 stroke_width: props.stroke_width,
                 show_dots: false,
-                show_active_dot: !points_owns_dots,
+                show_active_dot: props.show_active_dot && !points_owns_dots,
                 dot_radius: props.dot_radius,
+                active_dot_radius: props.active_dot_radius,
             }
             if mount_points {
                 Points {
                     series_keys: series_opt_pts,
                     radius: props.dot_radius,
+                    active_dot_radius: props.active_dot_radius,
                     show_dots: points_owns_dots,
+                    show_active_dot: props.show_active_dot,
+                    dot_stroke_width: props.dot_stroke_width,
+                    dot_stroke_color: props.dot_stroke_color,
                     use_datum_colors: props.use_datum_colors_for_dots,
                     dot_renderer: props.dot_renderer,
                     show_labels: props.show_labels,
@@ -266,6 +310,7 @@ pub fn LineChart(props: LineChartProps) -> Element {
             show_x_axis: props.show_x_axis,
             show_y_axis: props.show_y_axis,
             y_tick_count: props.y_tick_count.unwrap_or(5),
+            exact_y_ticks: true,
             class,
             attributes: with_default_slot(props.attributes, "chart-line"),
             LineChartBody {
@@ -273,6 +318,10 @@ pub fn LineChart(props: LineChartProps) -> Element {
                 curve,
                 show_dots: props.show_dots,
                 dot_radius: props.dot_radius,
+                active_dot_radius: props.active_dot_radius,
+                show_active_dot: props.show_active_dot,
+                dot_stroke_width: props.dot_stroke_width,
+                dot_stroke_color: props.dot_stroke_color,
                 use_datum_colors_for_dots: props.use_datum_colors_for_dots,
                 dot_renderer: props.dot_renderer,
                 show_labels: props.show_labels,
@@ -284,10 +333,14 @@ pub fn LineChart(props: LineChartProps) -> Element {
                 show_x_axis: props.show_x_axis,
                 show_y_axis: props.show_y_axis,
                 min_tick_gap: props.min_tick_gap,
+                edge_clamp: props.edge_clamp,
+                x_tick_preserve_end: props.x_tick_preserve_end,
                 show_cursor: props.show_cursor,
                 stroke_width: props.stroke_width,
                 y_tick_format: props.y_tick_format,
                 y_tick_count: props.y_tick_count,
+                x_tick_margin: props.x_tick_margin,
+                y_tick_margin: props.y_tick_margin,
                 x_category_format: props.x_category_format,
                 below_marks: props.below_marks,
                 above_marks: props.above_marks,

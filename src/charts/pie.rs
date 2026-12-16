@@ -63,7 +63,8 @@ pub struct PieChartProps {
     /// Optional controlled active slice index.
     #[props(default)]
     pub active_index: Option<usize>,
-    /// Optional detached outer halo ring `(inner_offset, outer_offset)` around the active slice.
+    /// Optional detached outer halo ring `(inner_offset, outer_offset)` around the active slice,
+    /// measured relative to base `outer_radius` (not expanded `outer_radius + active_outer_radius_offset`).
     #[props(default)]
     pub active_ring_offsets: Option<(f64, f64)>,
     /// Optional Blitz-safe dual-`currentColor` separator stroke width (`None` default).
@@ -84,6 +85,10 @@ pub struct PieChartProps {
     /// Optional radial offset in CSS pixels for outside slice labels.
     #[props(default)]
     pub label_offset: Option<f64>,
+    /// Optional connector line length in CSS pixels beyond `outer_radius`
+    /// (defaults to `label_offset` when `None`).
+    #[props(default)]
+    pub label_line_length: Option<f64>,
     /// Renders a connector line from slice outer edge to outside label when `true`.
     #[props(default)]
     pub show_label_line: bool,
@@ -132,6 +137,7 @@ struct PieChartBodyProps {
     label_position: PieLabelPosition,
     label_source: PieLabelSource,
     label_offset: Option<f64>,
+    label_line_length: Option<f64>,
     show_label_line: bool,
     label_color: Option<String>,
     secondary_rings: Vec<PieSecondaryRing>,
@@ -139,6 +145,14 @@ struct PieChartBodyProps {
     above_marks: Element,
     animate: bool,
     tooltip: Option<Element>,
+}
+
+fn pie_entry_animation(start_angle: f64, end_angle: f64) -> &'static str {
+    if !start_angle.is_finite() || !end_angle.is_finite() || end_angle >= start_angle {
+        "reveal-pie"
+    } else {
+        "reveal-pie-ccw"
+    }
 }
 
 #[component]
@@ -150,7 +164,7 @@ fn PieChartBody(props: PieChartBodyProps) -> Element {
     let outer_radius = if props.outer_radius.is_finite() && props.outer_radius > 0.0 {
         props.outer_radius
     } else {
-        (w.min(h) * 0.5 - 16.0).max(16.0)
+        (0.80 * ((w.min(h) - 10.0) * 0.5)).max(16.0)
     };
     let fallback_keys = ctx.series_keys();
     let active_index = props.active_index.or_else(|| ctx.active_index());
@@ -254,7 +268,7 @@ fn PieChartBody(props: PieChartBodyProps) -> Element {
         }
         Svg {
             marks_overlay: true,
-            entry_animation: Some("reveal-pie"),
+            entry_animation: Some(pie_entry_animation(props.start_angle, props.end_angle)),
             animate: props.animate,
             Pie {
                 value_key: props.value_key,
@@ -276,6 +290,7 @@ fn PieChartBody(props: PieChartBodyProps) -> Element {
                 label_position: props.label_position,
                 label_source: props.label_source,
                 label_offset: props.label_offset,
+                label_line_length: props.label_line_length,
                 show_label_line: props.show_label_line,
                 label_color: props.label_color,
             }
@@ -348,6 +363,7 @@ pub fn PieChart(props: PieChartProps) -> Element {
                 label_position: props.label_position,
                 label_source: props.label_source,
                 label_offset: props.label_offset,
+                label_line_length: props.label_line_length,
                 show_label_line: props.show_label_line,
                 label_color: props.label_color,
                 secondary_rings: props.secondary_rings,

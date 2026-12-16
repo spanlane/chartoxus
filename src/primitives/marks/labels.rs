@@ -149,12 +149,22 @@ pub struct CenterLabelProps {
     /// Optional vertical offset in CSS pixels applied to `cy`.
     #[props(default)]
     pub dy: Option<f64>,
+    /// Optional vertical offset in CSS pixels applied to `title` relative to `cy + dy` (default `0.0`).
+    #[props(default)]
+    pub title_dy: Option<f64>,
+    /// Optional vertical offset in CSS pixels applied to `subtitle` relative to `title_y` (default `24.0`).
+    #[props(default)]
+    pub subtitle_dy: Option<f64>,
     /// Font size of `title` in CSS pixels (default `24.0`).
     #[props(default = 24.0)]
     pub title_font_size: f64,
     /// Font size of `subtitle` in CSS pixels (default `12.0`).
     #[props(default = 12.0)]
     pub subtitle_font_size: f64,
+    /// SVG `dominant-baseline` applied to title and subtitle `<text>` nodes
+    /// (default `"central"`).
+    #[props(default = "central".to_owned(), into)]
+    pub dominant_baseline: String,
     /// Additional CSS classes appended to `"cx-center-label"`.
     #[props(default, into)]
     pub class: Option<String>,
@@ -168,8 +178,10 @@ pub fn CenterLabel(props: CenterLabelProps) -> Element {
     let ctx = use_chart();
     let (w, h) = *ctx.canvas_size.read();
     let cx = props.cx.filter(|v| v.is_finite()).unwrap_or(w * 0.5);
+    let base_cy = props.cy.filter(|v| v.is_finite()).unwrap_or(h * 0.5);
     let dy = props.dy.filter(|v| v.is_finite()).unwrap_or(0.0);
-    let cy = props.cy.filter(|v| v.is_finite()).unwrap_or(h * 0.5) + dy;
+    let title_dy = props.title_dy.filter(|v| v.is_finite()).unwrap_or(0.0);
+    let subtitle_dy = props.subtitle_dy.filter(|v| v.is_finite()).unwrap_or(24.0);
 
     let title_fs = if props.title_font_size.is_finite() && props.title_font_size > 0.0 {
         props.title_font_size
@@ -182,13 +194,14 @@ pub fn CenterLabel(props: CenterLabelProps) -> Element {
         12.0
     };
 
-    let has_subtitle = props
-        .subtitle
-        .as_deref()
-        .is_some_and(|s| !s.trim().is_empty());
-    let title_y = if has_subtitle { cy - subtitle_fs * 0.45 } else { cy };
-    let subtitle_y = cy + title_fs * 0.65;
+    let title_y = base_cy + dy + title_dy;
+    let subtitle_y = title_y + subtitle_dy;
     let group_class = merge_class("cx-center-label", props.class.as_deref());
+    let dominant_baseline = if props.dominant_baseline.trim().is_empty() {
+        "central"
+    } else {
+        props.dominant_baseline.as_str()
+    };
 
     rsx! {
         g {
@@ -200,7 +213,7 @@ pub fn CenterLabel(props: CenterLabelProps) -> Element {
                 x: "{cx:.2}",
                 y: "{title_y:.2}",
                 text_anchor: "middle",
-                dominant_baseline: "central",
+                dominant_baseline: "{dominant_baseline}",
                 font_size: "{title_fs:.1}",
                 font_weight: "700",
                 style: "color: var(--foreground, #111827);",
@@ -215,7 +228,7 @@ pub fn CenterLabel(props: CenterLabelProps) -> Element {
                         x: "{cx:.2}",
                         y: "{subtitle_y:.2}",
                         text_anchor: "middle",
-                        dominant_baseline: "central",
+                        dominant_baseline: "{dominant_baseline}",
                         font_size: "{subtitle_fs:.1}",
                         style: "color: var(--muted-foreground, #6b7280);",
                         fill: "currentColor",

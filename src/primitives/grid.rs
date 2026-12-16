@@ -34,7 +34,8 @@ pub fn Grid(props: GridProps) -> Element {
     let orientation = *ctx.orientation.read();
     let ticks = ctx.value_ticks.read().clone();
     let value_scale = ctx.linear_value_scale();
-    let band_scale = ctx.category_band_scale(0.2, 0.1);
+    let (band_pad_inner, band_pad_outer) = *ctx.band_padding.read();
+    let band_scale = ctx.category_band_scale(band_pad_inner, band_pad_outer);
 
     let plot_x = layout.plot_x;
     let plot_y = layout.plot_y;

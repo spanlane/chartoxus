@@ -2,8 +2,9 @@
 //! [`chartcore::compute_radar_layout`].
 
 use chartcore::{
-    RadarGridShape, RadarLayoutParams, compute_radar_layout, compute_radar_layout_with_radii,
-    compute_radar_radius_ticks, format_chart_number, sanitize_css_value,
+    RadarGridShape, RadarLayoutParams, RadarRadiusTick, compute_radar_layout,
+    compute_radar_layout_with_radii, compute_radar_radius_ticks, format_chart_number,
+    sanitize_css_value,
 };
 use dioxus::prelude::*;
 
@@ -64,6 +65,13 @@ pub struct RadarGridProps {
     /// Optional fill opacity for `grid_fill` (defaults to `0.15`).
     #[props(default)]
     pub grid_fill_opacity: Option<f64>,
+    /// Optional stroke opacity applied to grid rings and spokes.
+    #[props(default)]
+    pub grid_stroke_opacity: Option<f64>,
+    /// Optional group opacity wrapping grid fill, rings, and spokes (excluding
+    /// perimeter labels and radius axis ticks).
+    #[props(default)]
+    pub grid_opacity: Option<f64>,
     /// Optional explicit absolute CSS pixel radii for concentric grid rings.
     #[props(default)]
     pub custom_radii: Option<Vec<f64>>,
@@ -73,6 +81,12 @@ pub struct RadarGridProps {
     /// Angle in degrees for radius axis ticks (`0.0` = 12 o'clock, defaults to `30.0`).
     #[props(default)]
     pub radius_axis_angle_deg: Option<f64>,
+    /// Optional CSS color for radius axis tick labels (defaults to `"var(--muted-foreground, #6b7280)"`).
+    #[props(default, into)]
+    pub radius_axis_color: Option<String>,
+    /// Includes the `0` center tick when `show_radius_axis == true` (default `true`).
+    #[props(default = true)]
+    pub radius_axis_include_zero: bool,
     /// Optional custom spoke label renderer `(spoke_index, label, x, y, text_anchor) -> Element`.
     #[props(default)]
     pub spoke_label_renderer: Option<SpokeLabelRenderer>,
@@ -127,66 +141,107 @@ pub fn RadarGrid(props: RadarGridProps) -> Element {
         .filter(|v| v.is_finite())
         .map(|v| v.clamp(0.0, 1.0))
         .unwrap_or(0.15);
+    let grid_stroke_opacity = props
+        .grid_stroke_opacity
+        .filter(|v| v.is_finite())
+        .map(|v| v.clamp(0.0, 1.0));
+    let grid_opacity = props
+        .grid_opacity
+        .filter(|v| v.is_finite())
+        .map(|v| v.clamp(0.0, 1.0));
+    let effective_fill_opacity = grid_fill_opacity * grid_opacity.unwrap_or(1.0);
+    let effective_stroke_opacity = match (grid_stroke_opacity, grid_opacity) {
+        (Some(s), Some(g)) => Some(s * g),
+        (Some(s), None) => Some(s),
+        (None, Some(g)) => Some(g),
+        (None, None) => None,
+    };
+    let radius_axis_color = props
+        .radius_axis_color
+        .as_deref()
+        .and_then(sanitize_css_value)
+        .unwrap_or_else(|| "var(--muted-foreground, #6b7280)".to_owned());
+    let radius_axis_style = format!("color: {radius_axis_color};");
     let radius_ticks = if props.show_radius_axis {
-        compute_radar_radius_ticks(
+        let mut ticks = compute_radar_radius_ticks(
             layout.cx,
             layout.cy,
             layout.radius,
             layout.max_value,
             props.levels.max(1),
             props.radius_axis_angle_deg.unwrap_or(30.0),
-        )
+        );
+        if props.radius_axis_include_zero && !ticks.is_empty() {
+            ticks.insert(
+                0,
+                RadarRadiusTick {
+                    value: 0.0,
+                    radius: 0.0,
+                    x: layout.cx,
+                    y: layout.cy,
+                },
+            );
+        }
+        ticks
     } else {
         Vec::new()
     };
+
+    let render_grid_geometry = props.show_rings || props.show_spokes;
 
     rsx! {
         g {
             "data-chart-radar-grid": "",
             "data-grid-shape": "{shape_attr}",
             class: "{group_class}",
-            if props.show_rings {
-                if let Some(ref fill_color) = grid_fill_color {
-                    if let Some(outer_ring) = layout.grid_rings.last() {
+            if render_grid_geometry {
+                if props.show_rings {
+                    if let Some(ref fill_color) = grid_fill_color {
+                        for ring in layout.grid_rings.iter() {
+                            path {
+                                key: "ring-fill-{ring.level}",
+                                "data-chart-radar-grid-fill": "",
+                                "data-level": "{ring.level}",
+                                class: "cx-radar-grid-fill",
+                                d: "{ring.path}",
+                                style: "color: {fill_color};",
+                                fill: "currentColor",
+                                fill_opacity: "{effective_fill_opacity}",
+                                stroke: "none",
+                            }
+                        }
+                    }
+                    for ring in layout.grid_rings.iter() {
                         path {
-                            "data-chart-radar-grid-fill": "",
-                            class: "cx-radar-grid-fill",
-                            d: "{outer_ring.path}",
-                            style: "color: {fill_color};",
-                            fill: "currentColor",
-                            fill_opacity: "{grid_fill_opacity}",
-                            stroke: "none",
+                            key: "ring-{ring.level}",
+                            "data-chart-radar-ring": "",
+                            "data-level": "{ring.level}",
+                            class: "cx-radar-ring",
+                            d: "{ring.path}",
+                            fill: "none",
+                            style: "color: var(--border, #d1d5db);",
+                            stroke: "currentColor",
+                            stroke_width: "1",
+                            stroke_opacity: effective_stroke_opacity.map(|o| format!("{o}")),
                         }
                     }
                 }
-                for ring in layout.grid_rings.iter() {
-                    path {
-                        key: "ring-{ring.level}",
-                        "data-chart-radar-ring": "",
-                        "data-level": "{ring.level}",
-                        class: "cx-radar-ring",
-                        d: "{ring.path}",
-                        fill: "none",
-                        style: "color: var(--border, #d1d5db);",
-                        stroke: "currentColor",
-                        stroke_width: "1",
-                    }
-                }
-            }
-            if props.show_spokes {
-                for spoke in layout.spokes.iter() {
-                    line {
-                        key: "spoke-{spoke.index}",
-                        "data-chart-radar-spoke": "",
-                        "data-index": "{spoke.index}",
-                        class: "cx-radar-spoke",
-                        x1: "{layout.cx:.2}",
-                        y1: "{layout.cy:.2}",
-                        x2: "{spoke.end.0:.2}",
-                        y2: "{spoke.end.1:.2}",
-                        style: "color: var(--border, #d1d5db);",
-                        stroke: "currentColor",
-                        stroke_width: "1",
+                if props.show_spokes {
+                    for spoke in layout.spokes.iter() {
+                        line {
+                            key: "spoke-{spoke.index}",
+                            "data-chart-radar-spoke": "",
+                            "data-index": "{spoke.index}",
+                            class: "cx-radar-spoke",
+                            x1: "{layout.cx:.2}",
+                            y1: "{layout.cy:.2}",
+                            x2: "{spoke.end.0:.2}",
+                            y2: "{spoke.end.1:.2}",
+                            style: "color: var(--border, #d1d5db);",
+                            stroke: "currentColor",
+                            stroke_width: "1",
+                            stroke_opacity: effective_stroke_opacity.map(|o| format!("{o}")),
+                        }
                     }
                 }
             }
@@ -202,7 +257,7 @@ pub fn RadarGrid(props: RadarGridProps) -> Element {
                         text_anchor: "middle",
                         dominant_baseline: "central",
                         font_size: "10",
-                        style: "color: var(--muted-foreground, #6b7280);",
+                        style: "{radius_axis_style}",
                         fill: "currentColor",
                         "{format_chart_number(tick.value)}"
                     }

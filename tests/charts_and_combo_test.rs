@@ -510,6 +510,7 @@ fn reversed_cartesian_charts_reverse_x_scale_and_edge_clamp_anchors() {
                 id: "bar-reversed",
                 initial_dimension: Some((440.0, 240.0)),
                 reversed: true,
+                edge_clamp: true,
                 above_marks: rsx! { ReversedScaleProbe {} },
             }
         }
@@ -541,6 +542,7 @@ fn reversed_cartesian_charts_reverse_x_scale_and_edge_clamp_anchors() {
                     id: "area-reversed",
                     initial_dimension: Some((440.0, 240.0)),
                     reversed: true,
+                    edge_clamp: true,
                     above_marks: rsx! { ReversedScaleProbe {} },
                 }
                 LineChart {
@@ -549,6 +551,7 @@ fn reversed_cartesian_charts_reverse_x_scale_and_edge_clamp_anchors() {
                     id: "line-reversed",
                     initial_dimension: Some((440.0, 240.0)),
                     reversed: true,
+                    edge_clamp: true,
                     above_marks: rsx! { ReversedScaleProbe {} },
                 }
             }
@@ -749,7 +752,7 @@ fn track3_bar_line_pie_radar_radial_additive_contracts() {
     let radar_html = render_settled(RadarTrack3App);
     // Both radar charts render 3 perimeter labels = 6 total, even though first has show_grid=false.
     assert_eq!(radar_html.matches("data-chart-radar-label=").count(), 6);
-    assert_eq!(radar_html.matches("data-chart-radar-grid-fill=").count(), 1);
+    assert_eq!(radar_html.matches("data-chart-radar-grid-fill=").count(), 3);
     assert_eq!(radar_html.matches("data-chart-radar-ring=").count(), 3);
     assert!(radar_html.contains("data-chart-radar-radius-tick="));
 
@@ -859,13 +862,13 @@ fn track3_5_polish_marks_layer_point_scale_active_dot_and_defaults() {
         "RadarChart default polygon must emit stroke=\"none\""
     );
 
-    // Verify AreaChart X-axis uses PointScale: first tick ("Jan") aligns to plot_x (48.00).
+    // Verify AreaChart X-axis uses PointScale: first tick ("Jan") aligns to plot_x (60.00).
     let has_point_jan = html
         .split("<text ")
-        .any(|seg| seg.contains("data-chart-axis-label") && seg.contains(r#"x="48.00""#) && seg.contains(">Jan</text>"));
+        .any(|seg| seg.contains("data-chart-axis-label") && seg.contains(r#"x="60.00""#) && seg.contains(">Jan</text>"));
     assert!(
         has_point_jan,
-        "AreaChart X-axis must use PointScale so Jan aligns at plot_x=48.00; got:\n{html}"
+        "AreaChart X-axis must use PointScale so Jan aligns at plot_x=60.00; got:\n{html}"
     );
 
     // LineChart active-dot deduplication:
@@ -998,5 +1001,770 @@ fn track3_6_edge_to_edge_min_tick_gap_and_ssr_immediate_svg() {
     assert_eq!(
         tick_count_6m, 6,
         "6-month chart at 260px with default min_tick_gap=5.0 must emit all 6 months, got {tick_count_6m}"
+    );
+}
+
+#[test]
+fn track4_slice2_area_exact_ticks_bar_min_padding_radar_radius_axis_and_radial_parity() {
+    // 1. AreaChart y_tick_count=Some(3) on stacked max 505 -> exact 3 Y ticks (0, 300, 600) + 3 gridlines.
+    #[component]
+    fn AreaExactTicksApp() -> Element {
+        let data = vec![
+            ChartDatum::new("January")
+                .with_value("mobile", 80.0)
+                .with_value("desktop", 186.0),
+            ChartDatum::new("February")
+                .with_value("mobile", 200.0)
+                .with_value("desktop", 305.0),
+            ChartDatum::new("March")
+                .with_value("mobile", 120.0)
+                .with_value("desktop", 237.0),
+        ];
+        let cfg = ChartConfig::new()
+            .with_series("mobile", "Mobile", "#10b981")
+            .with_series("desktop", "Desktop", "#3b82f6");
+        rsx! {
+            AreaChart {
+                data,
+                config: Some(cfg),
+                id: "t4-area-exact",
+                initial_dimension: Some((400.0, 220.0)),
+                stacked: true,
+                show_x_axis: false,
+                show_y_axis: true,
+                y_tick_count: Some(3),
+            }
+        }
+    }
+
+    let html_area = render_settled(AreaExactTicksApp);
+    assert_eq!(
+        html_area.matches(r#"data-chart-grid-line="horizontal""#).count(),
+        3,
+        "AreaChart y_tick_count=Some(3) must emit exactly 3 horizontal gridlines; got: {html_area}"
+    );
+    assert_eq!(
+        html_area.matches("data-chart-axis-label=").count(),
+        3,
+        "AreaChart y_tick_count=Some(3) must emit exactly 3 Y axis labels; got: {html_area}"
+    );
+    assert!(
+        html_area.contains(">0</text>")
+            && html_area.contains(">300</text>")
+            && html_area.contains(">600</text>"),
+        "AreaChart stacked max 505 with y_tick_count=Some(3) must emit [0, 300, 600]; got: {html_area}"
+    );
+
+    // 2. BarChart min_padding survives live set_canvas_size() + label_color applied.
+    #[derive(Clone)]
+    struct PaddingCapture(std::rc::Rc<std::cell::RefCell<Option<chartcore::Padding>>>);
+    impl PartialEq for PaddingCapture {
+        fn eq(&self, _: &Self) -> bool {
+            true
+        }
+    }
+
+    #[component]
+    fn BarMinPaddingResizeApp(capture: PaddingCapture) -> Element {
+        let ds = ChartDataset::from_datums(vec![
+            ChartDatum::new("Jan").with_value("visitors", 186.0),
+            ChartDatum::new("Feb").with_value("visitors", -207.0),
+            ChartDatum::new("Mar").with_value("visitors", 237.0),
+        ]);
+        let cfg = ChartConfig::new().with_series("visitors", "Visitors", "#3b82f6");
+        let mut ctx = provide_chart_context(cfg, ds, Some("t4-bar-neg".to_owned()), (360.0, 200.0));
+        let cap = capture.0.clone();
+        use_effect(move || {
+            ctx.set_canvas_size(520.0, 280.0);
+            *cap.borrow_mut() = Some(*ctx.padding.peek());
+        });
+
+        rsx! {
+            BarChart {
+                show_x_axis: false,
+                show_y_axis: false,
+                show_labels: true,
+                label_color: Some("#808080".to_owned()),
+            }
+        }
+    }
+
+    let captured_pad = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let mut bar_vdom = VirtualDom::new_with_props(
+        BarMinPaddingResizeApp,
+        BarMinPaddingResizeAppProps {
+            capture: PaddingCapture(captured_pad.clone()),
+        },
+    );
+    bar_vdom.rebuild_in_place();
+    bar_vdom.render_immediate(&mut dioxus::core::NoOpMutations);
+    let html_bar = dioxus_ssr::render(&bar_vdom);
+    let final_pad = captured_pad
+        .borrow()
+        .expect("BarChart resize effect must capture final padding");
+    assert!(
+        final_pad.top >= 20.0 && final_pad.bottom >= 22.0,
+        "BarChart min_padding must survive set_canvas_size (top>=20, bottom>=22); got: {final_pad:?}"
+    );
+    assert!(
+        html_bar.contains(r#"data-chart-bar-label="""#)
+            && html_bar.contains(r#"style="color: #808080;""#),
+        "BarChart label_color must apply to outer bar labels; got: {html_bar}"
+    );
+
+    // 3. RadarChart show_radius_axis=true on max 305 scales peak to 305/320 and renders 0,80,160,240,320 ONCE in marks_overlay AFTER RadarSeries.
+    #[component]
+    fn RadarRadiusOverlayApp() -> Element {
+        let data = vec![
+            ChartDatum::new("Jan").with_value("desktop", 305.0),
+            ChartDatum::new("Feb").with_value("desktop", 200.0),
+            ChartDatum::new("Mar").with_value("desktop", 180.0),
+            ChartDatum::new("Apr").with_value("desktop", 240.0),
+            ChartDatum::new("May").with_value("desktop", 160.0),
+            ChartDatum::new("Jun").with_value("desktop", 220.0),
+        ];
+        let cfg = ChartConfig::new().with_series("desktop", "Desktop", "#3b82f6");
+        rsx! {
+            RadarChart {
+                data,
+                config: Some(cfg),
+                id: "t4-radar-radius",
+                initial_dimension: Some((260.0, 260.0)),
+                grid_levels: 4,
+                show_radius_axis: true,
+                radius_axis_angle_deg: Some(30.0),
+                radius_axis_color: Some("var(--foreground)".to_owned()),
+                show_dots: true,
+                dot_radius: 4.0,
+            }
+        }
+    }
+
+    let html_radar = render_settled(RadarRadiusOverlayApp);
+    // Max radius = 0.80 * ((260 - 10) * 0.5) = 100.0; cy = 130.0; spoke 0 is at 12 o'clock (angle 0).
+    // Peak value 305 scaled against nice_max 320 -> y = 130 - 100 * (305 / 320) = 34.6875 -> 34.69
+    let expected_peak_y = 130.0 - 100.0 * (305.0 / 320.0);
+    let expected_cy_attr = format!(r#"cy="{expected_peak_y:.2}""#);
+    assert!(
+        html_radar.contains(&expected_cy_attr),
+        "RadarChart peak vertex must scale to 305/320 of max_radius ({expected_cy_attr}); got: {html_radar}"
+    );
+    assert_eq!(
+        html_radar.matches(r#"data-chart-radar-radius-tick="""#).count(),
+        5,
+        "RadarChart must emit exactly 5 radius ticks (0, 80, 160, 240, 320) once; got: {html_radar}"
+    );
+    for tick in ["0", "80", "160", "240", "320"] {
+        assert!(
+            html_radar.contains(&format!(">{tick}</text>")),
+            "RadarChart missing radius tick {tick}; got: {html_radar}"
+        );
+    }
+    let marks_svg_pos = html_radar
+        .find("data-chart-marks-svg")
+        .expect("expected data-chart-marks-svg");
+    let polygon_pos = html_radar
+        .find("data-chart-radar-polygon=")
+        .expect("expected data-chart-radar-polygon");
+    let first_tick_pos = html_radar
+        .find("data-chart-radar-radius-tick=")
+        .expect("expected data-chart-radar-radius-tick");
+    assert!(
+        marks_svg_pos < polygon_pos && polygon_pos < first_tick_pos,
+        "Radar radius ticks must render inside marks_overlay <svg> AFTER RadarSeries polygons (marks={marks_svg_pos}, poly={polygon_pos}, tick={first_tick_pos})"
+    );
+
+    // 4. RadialChart: full_track=true partial gauge + stacked single-row multi-series + grid spokes.
+    #[component]
+    fn RadialParityApp() -> Element {
+        let gauge_data = vec![ChartDatum::new("safari").with_value("visitors", 200.0)];
+        let gauge_cfg = ChartConfig::new().with_series("safari", "Safari", "#10b981");
+
+        let stacked_data = vec![
+            ChartDatum::new("january")
+                .with_value("mobile", 570.0)
+                .with_value("desktop", 1260.0),
+        ];
+        let stacked_cfg = ChartConfig::new()
+            .with_series("mobile", "Mobile", "#10b981")
+            .with_series("desktop", "Desktop", "#3b82f6");
+
+        rsx! {
+            div {
+                RadialChart {
+                    standalone: true,
+                    data: gauge_data,
+                    config: Some(gauge_cfg),
+                    id: "t4-radial-full-track",
+                    initial_dimension: Some((250.0, 250.0)),
+                    value_key: "visitors",
+                    inner_radius: 80.0,
+                    outer_radius: 90.0,
+                    start_angle: 90.0,
+                    end_angle: -160.0,
+                    full_track: true,
+                    show_grid: true,
+                    grid_spoke_count: Some(4),
+                }
+                RadialChart {
+                    standalone: true,
+                    data: stacked_data,
+                    config: Some(stacked_cfg),
+                    series: vec!["mobile".to_owned(), "desktop".to_owned()],
+                    id: "t4-radial-stacked",
+                    initial_dimension: Some((250.0, 250.0)),
+                    inner_radius: 80.0,
+                    outer_radius: 110.0,
+                    start_angle: 90.0,
+                    end_angle: -90.0,
+                    stacked: true,
+                    corner_radius: Some(5.0),
+                }
+            }
+        }
+    }
+
+    let html_radial = render_settled(RadialParityApp);
+    // Full 360-degree track on partial gauge emits at least 2 arc commands (full-circle split) in data-chart-arc-track.
+    let track_tag = html_radial
+        .split("<path ")
+        .filter_map(|seg| seg.split('>').next())
+        .find(|tag| tag.contains(r#"data-chart-arc-track="""#))
+        .expect("expected data-chart-arc-track path");
+    assert!(
+        track_tag.matches('A').count() >= 4,
+        "full_track=true must emit a full 360-degree ring track (outer+inner split arcs); got: {track_tag}"
+    );
+    // PolarGrid radial spokes emitted when show_grid=true.
+    assert_eq!(
+        html_radial.matches(r#"data-chart-radial-grid-spoke="""#).count(),
+        4,
+        "RadialChart show_grid=true must emit 4 default radial grid spokes; got: {html_radial}"
+    );
+    // Stacked single-row multi-series renders 2 distinct series-colored arcs and 1 deduplicated keyboard target.
+    let stacked_section = html_radial
+        .split(r#"data-chart="t4-radial-stacked""#)
+        .nth(1)
+        .expect("expected t4-radial-stacked section");
+    assert_eq!(
+        stacked_section.matches(r#"data-chart-arc="""#).count(),
+        2,
+        "stacked single-row multi-series RadialChart must emit 2 <Arc> paths; got: {stacked_section}"
+    );
+    assert!(
+        stacked_section.contains("var(--color-mobile")
+            && stacked_section.contains("var(--color-desktop"),
+        "stacked multi-series RadialChart must resolve distinct series colors (mobile & desktop); got: {stacked_section}"
+    );
+    assert_eq!(
+        stacked_section.matches("data-chart-hit-target=").count(),
+        1,
+        "stacked single-row RadialChart must deduplicate keyboard hit targets to 1 row; got: {stacked_section}"
+    );
+}
+
+fn parse_attr_f64(tag: &str, name: &str) -> f64 {
+    let needle = format!(r#"{name}=""#);
+    let rest = tag
+        .split(&needle)
+        .nth(1)
+        .unwrap_or_else(|| panic!("missing attr {name} in tag: {tag}"));
+    let val = rest
+        .split('"')
+        .next()
+        .unwrap_or_else(|| panic!("unterminated attr {name} in tag: {tag}"));
+    val.parse::<f64>()
+        .unwrap_or_else(|e| panic!("invalid f64 for {name}={val:?}: {e}"))
+}
+
+#[test]
+fn radial_polar_grid_geometry_and_ccw_entry_animation_parity() {
+    use chartoxus::CHARTOXUS_ANIMATION_CSS;
+
+    // 1. Verify CSS keyframes and [data-chart-entry] rules in CHARTOXUS_ANIMATION_CSS.
+    assert!(CHARTOXUS_ANIMATION_CSS.contains("@keyframes cx-reveal-sweep-ccw {"));
+    assert!(CHARTOXUS_ANIMATION_CSS.contains("@keyframes cx-reveal-sweep-ccw-bottom {"));
+    assert!(CHARTOXUS_ANIMATION_CSS.contains(
+        r#"[data-chart-marks-layer][data-chart-animate="true"][data-chart-entry="reveal-radial-ccw"]"#
+    ));
+    assert!(CHARTOXUS_ANIMATION_CSS.contains("cx-reveal-sweep-ccw 1500ms linear 0ms backwards;"));
+    assert!(CHARTOXUS_ANIMATION_CSS.contains(
+        r#"[data-chart-marks-layer][data-chart-animate="true"][data-chart-entry="reveal-radial-ccw-bottom"]"#
+    ));
+    assert!(
+        CHARTOXUS_ANIMATION_CSS.contains("cx-reveal-sweep-ccw-bottom 1500ms linear 0ms backwards;")
+    );
+
+    // 2. 5-browser RadialChart with show_grid=true (90 -> -270, inner=30, outer=100).
+    #[component]
+    fn RadialGridAndEntryApp() -> Element {
+        let browsers = vec![
+            ChartDatum::new("chrome").with_value("visitors", 275.0),
+            ChartDatum::new("safari").with_value("visitors", 200.0),
+            ChartDatum::new("firefox").with_value("visitors", 187.0),
+            ChartDatum::new("edge").with_value("visitors", 173.0),
+            ChartDatum::new("other").with_value("visitors", 90.0),
+        ];
+        let cfg = ChartConfig::new()
+            .with_series("chrome", "Chrome", "#2563eb")
+            .with_series("safari", "Safari", "#10b981")
+            .with_series("firefox", "Firefox", "#f59e0b")
+            .with_series("edge", "Edge", "#8b5cf6")
+            .with_series("other", "Other", "#ef4444");
+
+        rsx! {
+            div {
+                RadialChart {
+                    standalone: true,
+                    data: browsers.clone(),
+                    config: Some(cfg.clone()),
+                    id: "radial-grid-ccw",
+                    initial_dimension: Some((250.0, 250.0)),
+                    value_key: "visitors",
+                    inner_radius: 30.0,
+                    outer_radius: 100.0,
+                    start_angle: 90.0,
+                    end_angle: -270.0,
+                    show_grid: true,
+                    show_track: false,
+                }
+                RadialChart {
+                    standalone: true,
+                    data: browsers.clone(),
+                    config: Some(cfg.clone()),
+                    id: "radial-ccw-bottom",
+                    initial_dimension: Some((250.0, 250.0)),
+                    value_key: "visitors",
+                    inner_radius: 30.0,
+                    outer_radius: 110.0,
+                    start_angle: 180.0,
+                    end_angle: -290.0,
+                }
+                RadialChart {
+                    standalone: true,
+                    data: browsers.clone(),
+                    config: Some(cfg.clone()),
+                    id: "radial-cw-full",
+                    initial_dimension: Some((250.0, 250.0)),
+                    value_key: "visitors",
+                    start_angle: 0.0,
+                    end_angle: 360.0,
+                }
+                RadialChart {
+                    standalone: true,
+                    data: browsers,
+                    config: Some(cfg),
+                    id: "radial-cw-semi",
+                    initial_dimension: Some((250.0, 250.0)),
+                    value_key: "visitors",
+                    start_angle: -90.0,
+                    end_angle: 90.0,
+                }
+            }
+        }
+    }
+
+    let html = render_settled(RadialGridAndEntryApp);
+    let grid_section = html
+        .split(r#"data-chart="radial-grid-ccw""#)
+        .nth(1)
+        .and_then(|s| s.split(r#"data-chart="radial-ccw-bottom""#).next())
+        .expect("expected radial-grid-ccw section");
+
+    // Exactly 5 concentric band-center <circle> rings (one per browser bar).
+    assert_eq!(
+        grid_section.matches(r#"data-chart-radial-grid-ring="""#).count(),
+        5,
+        "5-browser RadialChart must emit exactly 5 band-center concentric circles; got: {grid_section}"
+    );
+
+    // Exactly 14 angle-axis tick spokes for [0, 275] via chartcore::ticks(0, 275, 10).
+    let spoke_tags: Vec<&str> = grid_section
+        .split("<line ")
+        .filter_map(|seg| seg.split('>').next())
+        .filter(|tag| tag.contains(r#"data-chart-radial-grid-spoke="""#))
+        .collect();
+    assert_eq!(
+        spoke_tags.len(),
+        14,
+        "5-browser RadialChart [0, 275] must emit 14 radial grid spokes; got {}",
+        spoke_tags.len()
+    );
+
+    // Every spoke starts at r = inner_radius (30.0), NOT at center (cx, cy), and ends at outer_radius (100.0).
+    let (cx, cy) = (125.0_f64, 125.0_f64);
+    for tag in &spoke_tags {
+        let x1 = parse_attr_f64(tag, "x1");
+        let y1 = parse_attr_f64(tag, "y1");
+        let x2 = parse_attr_f64(tag, "x2");
+        let y2 = parse_attr_f64(tag, "y2");
+        let r1 = (x1 - cx).hypot(y1 - cy);
+        let r2 = (x2 - cx).hypot(y2 - cy);
+        assert!(
+            (r1 - 30.0).abs() < 0.05,
+            "expected spoke start radius == 30.0 (not 0.0), got r1={r1:.3} in {tag}"
+        );
+        assert!(
+            (r2 - 100.0).abs() < 0.05,
+            "expected spoke end radius == 100.0, got r2={r2:.3} in {tag}"
+        );
+    }
+
+    // Automatic entry animations by start_angle / sweep direction.
+    assert!(
+        grid_section.contains(r#"data-chart-entry="reveal-radial-ccw""#),
+        "90 -> -270 RadialChart must emit data-chart-entry=\"reveal-radial-ccw\""
+    );
+
+    let bottom_section = html
+        .split(r#"data-chart="radial-ccw-bottom""#)
+        .nth(1)
+        .and_then(|s| s.split(r#"data-chart="radial-cw-full""#).next())
+        .expect("expected radial-ccw-bottom section");
+    assert!(
+        bottom_section.contains(r#"data-chart-entry="reveal-radial-ccw-bottom""#),
+        "180 -> -290 RadialChart must emit data-chart-entry=\"reveal-radial-ccw-bottom\""
+    );
+
+    let cw_full_section = html
+        .split(r#"data-chart="radial-cw-full""#)
+        .nth(1)
+        .and_then(|s| s.split(r#"data-chart="radial-cw-semi""#).next())
+        .expect("expected radial-cw-full section");
+    assert!(
+        cw_full_section.contains(r#"data-chart-entry="reveal-radial""#),
+        "0 -> 360 CW RadialChart must preserve data-chart-entry=\"reveal-radial\""
+    );
+
+    let cw_semi_section = html
+        .split(r#"data-chart="radial-cw-semi""#)
+        .nth(1)
+        .expect("expected radial-cw-semi section");
+    assert!(
+        cw_semi_section.contains(r#"data-chart-entry="reveal-radial""#),
+        "-90 -> 90 CW RadialChart must preserve data-chart-entry=\"reveal-radial\""
+    );
+}
+
+#[test]
+fn track4_5_cartesian_and_polar_parity_regressions() {
+    use chartcore::StackMode;
+    use chartoxus::{CHARTOXUS_ANIMATION_CSS, CenterLabel, PieLabelPosition, TooltipAnchor};
+
+    // 1. CHARTOXUS_ANIMATION_CSS includes reveal-pie-ccw rule.
+    assert!(
+        CHARTOXUS_ANIMATION_CSS.contains(
+            r#"[data-chart-marks-layer][data-chart-animate="true"][data-chart-entry="reveal-pie-ccw"]"#
+        ),
+        "CHARTOXUS_ANIMATION_CSS must define reveal-pie-ccw selector"
+    );
+    assert!(
+        CHARTOXUS_ANIMATION_CSS.contains("cx-reveal-sweep-ccw 1500ms linear 400ms backwards"),
+        "reveal-pie-ccw must animate with cx-reveal-sweep-ccw 1500ms linear 400ms backwards"
+    );
+
+    // 2. PieChart CCW animation, label_line_length != label_offset, outer_radius <= 0 auto-size,
+    //    and CenterLabel dominant_baseline.
+    #[component]
+    fn PieAndCenterLabelApp() -> Element {
+        let data = vec![
+            ChartDatum::new("Chrome").with_value("visitors", 275.0),
+            ChartDatum::new("Safari").with_value("visitors", 200.0),
+            ChartDatum::new("Firefox").with_value("visitors", 187.0),
+        ];
+        let cfg = ChartConfig::new()
+            .with_series("chrome", "Chrome", "#2563eb")
+            .with_series("safari", "Safari", "#60a5fa")
+            .with_series("firefox", "Firefox", "#93c5fd");
+        rsx! {
+            div {
+                PieChart {
+                    data: data.clone(),
+                    config: Some(cfg.clone()),
+                    id: "t45-pie-ccw",
+                    initial_dimension: Some((250.0, 250.0)),
+                    value_key: "visitors",
+                    outer_radius: 0.0,
+                    start_angle: 90.0,
+                    end_angle: -270.0,
+                    show_labels: true,
+                    label_position: PieLabelPosition::Outside,
+                    label_line_length: Some(20.0),
+                    label_offset: Some(28.0),
+                    show_label_line: true,
+                    above_marks: rsx! {
+                        CenterLabel {
+                            title: "662",
+                            subtitle: "Visitors",
+                            dominant_baseline: "alphabetic",
+                        }
+                    },
+                }
+                PieChart {
+                    data,
+                    config: Some(cfg),
+                    id: "t45-pie-cw",
+                    initial_dimension: Some((250.0, 250.0)),
+                    value_key: "visitors",
+                    outer_radius: 96.0,
+                    start_angle: 0.0,
+                    end_angle: 360.0,
+                    above_marks: rsx! {
+                        CenterLabel {
+                            title: "662",
+                            subtitle: "Default",
+                        }
+                    },
+                }
+            }
+        }
+    }
+
+    let pie_html = render_settled(PieAndCenterLabelApp);
+    let ccw_part = pie_html
+        .split(r#"data-chart="t45-pie-ccw""#)
+        .nth(1)
+        .and_then(|s| s.split(r#"data-chart="t45-pie-cw""#).next())
+        .expect("t45-pie-ccw section");
+    assert!(
+        ccw_part.contains(r#"data-chart-entry="reveal-pie-ccw""#),
+        "90 -> -270 PieChart must emit reveal-pie-ccw"
+    );
+    // outer_radius <= 0 auto-sizes to 0.80 * ((250 - 10) * 0.5) = 96.00.
+    assert!(
+        ccw_part.contains(r#"data-outer-radius="96.00""#),
+        "outer_radius <= 0 must auto-size to 96.00 at 250x250; got:\n{ccw_part}"
+    );
+    // Verify connector line length (20px) is strictly shorter than label offset (28px).
+    let line_tag = ccw_part
+        .split("<line ")
+        .filter_map(|seg| seg.split('>').next())
+        .find(|tag| tag.contains(r#"data-chart-pie-label-line="""#))
+        .expect("expected pie label line");
+    let label_tag = ccw_part
+        .split("<text ")
+        .filter_map(|seg| seg.split('>').next())
+        .find(|tag| tag.contains(r#"data-chart-pie-label="""#))
+        .expect("expected pie label text");
+    let line_r2 = (parse_attr_f64(line_tag, " x2") - 125.0)
+        .hypot(parse_attr_f64(line_tag, " y2") - 125.0);
+    let label_r = (parse_attr_f64(label_tag, " x") - 125.0)
+        .hypot(parse_attr_f64(label_tag, " y") - 125.0);
+    assert!(
+        (line_r2 - 116.0).abs() < 0.2,
+        "connector line end radius must be 96 + 20 = 116, got {line_r2:.2}"
+    );
+    assert!(
+        (label_r - 124.0).abs() < 0.2,
+        "label text radius must be 96 + 28 = 124, got {label_r:.2}"
+    );
+    assert!(
+        ccw_part.contains(r#"dominant-baseline="alphabetic""#),
+        "CenterLabel must forward dominant_baseline=\"alphabetic\""
+    );
+
+    let cw_part = pie_html
+        .split(r#"data-chart="t45-pie-cw""#)
+        .nth(1)
+        .expect("t45-pie-cw section");
+    assert!(
+        cw_part.contains(r#"data-chart-entry="reveal-pie""#),
+        "0 -> 360 PieChart must emit reveal-pie"
+    );
+    assert!(
+        cw_part.contains(r#"dominant-baseline="central""#),
+        "CenterLabel default dominant_baseline must remain central"
+    );
+
+    // 3. RadarGrid concentric ring fills + composed fill-opacity and stroke-opacity (no <g opacity>).
+    #[component]
+    fn RadarConcentricFillApp() -> Element {
+        let data = vec![
+            ChartDatum::new("Jan").with_value("desktop", 186.0),
+            ChartDatum::new("Feb").with_value("desktop", 305.0),
+            ChartDatum::new("Mar").with_value("desktop", 237.0),
+            ChartDatum::new("Apr").with_value("desktop", 73.0),
+        ];
+        let cfg = ChartConfig::new().with_series("desktop", "Desktop", "#2563eb");
+        rsx! {
+            RadarChart {
+                data,
+                config: Some(cfg),
+                id: "t45-radar-fill",
+                initial_dimension: Some((250.0, 250.0)),
+                grid_levels: 4,
+                grid_fill: Some("#2563eb".to_owned()),
+                grid_fill_opacity: Some(0.4),
+                grid_stroke_opacity: Some(0.5),
+                grid_opacity: Some(0.5),
+            }
+        }
+    }
+
+    let radar_html = render_settled(RadarConcentricFillApp);
+    assert_eq!(
+        radar_html.matches(r#"data-chart-radar-grid-fill="""#).count(),
+        4,
+        "RadarGrid must emit one filled path per ring (4 levels); got:\n{radar_html}"
+    );
+    assert!(
+        !radar_html.contains(r#"<g opacity="#),
+        "RadarGrid must not wrap filled rings in a flattening <g opacity=...>; got:\n{radar_html}"
+    );
+    // Composed fill-opacity = 0.4 * 0.5 = 0.2; composed stroke-opacity = 0.5 * 0.5 = 0.25.
+    assert!(
+        radar_html.contains(r#"fill-opacity="0.2""#),
+        "RadarGrid ring fill must compose grid_fill_opacity * grid_opacity = 0.2; got:\n{radar_html}"
+    );
+    assert!(
+        radar_html.contains(r#"stroke-opacity="0.25""#),
+        "RadarGrid rings and spokes must compose grid_stroke_opacity * grid_opacity = 0.25; got:\n{radar_html}"
+    );
+
+    // 4. BarChart: bar midpoint tooltip anchor (vertical stacked + horizontal),
+    //    label_inherit_bar_color, edge_clamp=false default, preserve_end, and StackMode::Expand 5 ticks.
+    #[component]
+    fn BarAnchorProbe() -> Element {
+        let ctx = use_chart();
+        let anchors = ctx.datum_anchors.read();
+        let a0 = anchors.first().and_then(|a| *a);
+        let (ax, ay) = a0.map_or((0.0, 0.0), |a| (a.x, a.y));
+        rsx! {
+            g {
+                "data-probe-anchor-x": "{ax:.2}",
+                "data-probe-anchor-y": "{ay:.2}",
+            }
+        }
+    }
+
+    #[component]
+    fn BarMidpointAndColorApp() -> Element {
+        let stacked_data = vec![
+            ChartDatum::new("Mon")
+                .with_value("running", 450.0)
+                .with_value("swimming", 300.0),
+            ChartDatum::new("Tue")
+                .with_value("running", 380.0)
+                .with_value("swimming", 420.0),
+        ];
+        let stacked_cfg = ChartConfig::new()
+            .with_series("running", "Running", "#2563eb")
+            .with_series("swimming", "Swimming", "#60a5fa");
+
+        let neg_data = vec![
+            ChartDatum::new("Jan")
+                .with_value("visitors", 186.0)
+                .with_color("#16a34a"),
+            ChartDatum::new("Feb")
+                .with_value("visitors", -209.0)
+                .with_color("#dc2626"),
+        ];
+        let neg_cfg = ChartConfig::new().with_series("visitors", "Visitors", "#2563eb");
+
+        let dense_data: Vec<ChartDatum> = (1..=30)
+            .map(|d| ChartDatum::new(format!("Apr {d}")).with_value("desktop", (d * 10) as f64))
+            .collect();
+        let dense_cfg = ChartConfig::new().with_series("desktop", "Desktop", "#2563eb");
+
+        rsx! {
+            div {
+                BarChart {
+                    data: stacked_data.clone(),
+                    config: Some(stacked_cfg.clone()),
+                    id: "t45-bar-stacked",
+                    initial_dimension: Some((400.0, 200.0)),
+                    padding: Some(chartcore::Padding::new(0.0, 0.0, 0.0, 0.0)),
+                    stacked: true,
+                    show_x_axis: true,
+                    show_y_axis: false,
+                    above_marks: rsx! { BarAnchorProbe {} },
+                    tooltip: Some(rsx! { div { "tip" } }),
+                }
+                BarChart {
+                    data: neg_data,
+                    config: Some(neg_cfg),
+                    id: "t45-bar-neg",
+                    initial_dimension: Some((360.0, 200.0)),
+                    show_labels: true,
+                    label_inherit_bar_color: true,
+                }
+                BarChart {
+                    data: dense_data,
+                    config: Some(dense_cfg),
+                    id: "t45-bar-preserve-end",
+                    initial_dimension: Some((300.0, 200.0)),
+                    x_tick_preserve_end: true,
+                }
+                AreaChart {
+                    data: stacked_data,
+                    config: Some(stacked_cfg),
+                    id: "t45-area-expand",
+                    initial_dimension: Some((360.0, 200.0)),
+                    stack_mode: Some(StackMode::Expand),
+                }
+                Chart {
+                    id: "t45-tooltip-gap-default",
+                    initial_dimension: (300.0, 200.0),
+                    TooltipAnchor {
+                        div { "default-gap" }
+                    }
+                }
+            }
+        }
+    }
+
+    let bar_html = render_settled(BarMidpointAndColorApp);
+
+    // Stacked bar row 0: running [0..450] mid=225, swimming [450..750] mid=600 -> mean=412.5.
+    // Domain max for max=800 with exact_y_ticks(5) is 800.0; plot_y=0..200 -> y = 200 * (1 - 412.5/800) = 96.875 -> 96.88.
+    let stacked_part = bar_html
+        .split(r#"data-chart="t45-bar-stacked""#)
+        .nth(1)
+        .and_then(|s| s.split(r#"data-chart="t45-bar-neg""#).next())
+        .expect("t45-bar-stacked section");
+    assert!(
+        stacked_part.contains(r#"data-probe-anchor-y="96.88""#),
+        "stacked BarChart row 0 anchor Y must sit at mean of segment midpoints (96.88); got:\n{stacked_part}"
+    );
+    // Default edge_clamp=false -> X ticks are centered with text-anchor="middle".
+    assert!(
+        stacked_part.contains(r#"text-anchor="middle" dominant-baseline="auto">Mon</text>"#),
+        "BarChart default edge_clamp=false must keep first tick centered; got:\n{stacked_part}"
+    );
+
+    // label_inherit_bar_color=true -> bar labels inherit each bar's resolved color.
+    let neg_part = bar_html
+        .split(r#"data-chart="t45-bar-neg""#)
+        .nth(1)
+        .and_then(|s| s.split(r#"data-chart="t45-bar-preserve-end""#).next())
+        .expect("t45-bar-neg section");
+    assert!(
+        neg_part.contains(r#"class="cx-bar-label""#)
+            && neg_part.contains(r#"style="color: #16a34a;""#)
+            && neg_part.contains(r#"style="color: #dc2626;""#),
+        "label_inherit_bar_color=true must apply per-bar color via style=\"color: ...;\" + fill=\"currentColor\"; got:\n{neg_part}"
+    );
+
+    // x_tick_preserve_end=true -> last tick ("Apr 30") is guaranteed visible.
+    let preserve_part = bar_html
+        .split(r#"data-chart="t45-bar-preserve-end""#)
+        .nth(1)
+        .and_then(|s| s.split(r#"data-chart="t45-area-expand""#).next())
+        .expect("t45-bar-preserve-end section");
+    assert!(
+        preserve_part.contains(">Apr 30</text>"),
+        "x_tick_preserve_end=true must preserve the last X tick (Apr 30); got:\n{preserve_part}"
+    );
+
+    // StackMode::Expand with exact_y_ticks=true -> exactly 5 horizontal gridlines [0, 0.25, 0.5, 0.75, 1.0].
+    let expand_part = bar_html
+        .split(r#"data-chart="t45-area-expand""#)
+        .nth(1)
+        .and_then(|s| s.split(r#"data-chart="t45-tooltip-gap-default""#).next())
+        .expect("t45-area-expand section");
+    assert_eq!(
+        expand_part.matches(r#"data-chart-grid-line="horizontal""#).count(),
+        5,
+        "AreaChart StackMode::Expand must emit exactly 5 horizontal gridlines; got:\n{expand_part}"
     );
 }

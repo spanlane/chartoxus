@@ -98,6 +98,14 @@ pub struct AreaChartProps {
     /// Minimum pixel gap between visible X-axis ticks (default `5.0`).
     #[props(default = 5.0)]
     pub min_tick_gap: f64,
+    /// When `true`, edge-clamps the first/last horizontal axis tick anchors
+    /// (`text-anchor="start"` / `"end"`); defaults to `false` (centered ticks).
+    #[props(default)]
+    pub edge_clamp: bool,
+    /// When `true`, selects visible horizontal ticks walking backward from the
+    /// last tick (`Recharts` `preserveEnd`).
+    #[props(default)]
+    pub x_tick_preserve_end: bool,
     /// Renders an SVG hover/pin `<Highlight>` cursor line when `true` (default `true`).
     #[props(default = true)]
     pub show_cursor: bool,
@@ -107,6 +115,12 @@ pub struct AreaChartProps {
     /// Optional target number of ticks on the Y value axis.
     #[props(default)]
     pub y_tick_count: Option<usize>,
+    /// Optional tick margin in CSS pixels for the bottom X axis (defaults to `8.0`).
+    #[props(default)]
+    pub x_tick_margin: Option<f64>,
+    /// Optional tick margin in CSS pixels for the left Y axis (defaults to `8.0`).
+    #[props(default)]
+    pub y_tick_margin: Option<f64>,
     /// Category label formatting for the bottom X axis.
     #[props(default)]
     pub x_category_format: AxisCategoryFormat,
@@ -149,9 +163,13 @@ struct AreaChartBodyProps {
     show_x_axis: bool,
     show_y_axis: bool,
     min_tick_gap: f64,
+    edge_clamp: bool,
+    x_tick_preserve_end: bool,
     show_cursor: bool,
     y_tick_format: AxisTickFormat,
     y_tick_count: Option<usize>,
+    x_tick_margin: Option<f64>,
+    y_tick_margin: Option<f64>,
     x_category_format: AxisCategoryFormat,
     below_marks: Element,
     above_marks: Element,
@@ -188,13 +206,17 @@ fn AreaChartBody(props: AreaChartBodyProps) -> Element {
                     placement: AxisPlacement::Bottom,
                     category_format: props.x_category_format,
                     category_scale: AxisCategoryScale::Point,
+                    tick_margin: props.x_tick_margin.unwrap_or(8.0),
                     min_tick_gap: Some(props.min_tick_gap),
+                    edge_clamp: props.edge_clamp,
+                    preserve_end: props.x_tick_preserve_end,
                 }
             }
             if props.show_y_axis {
                 Axis {
                     placement: AxisPlacement::Left,
                     format: props.y_tick_format,
+                    tick_margin: props.y_tick_margin.unwrap_or(8.0),
                     tick_count: props.y_tick_count,
                 }
             }
@@ -263,6 +285,7 @@ pub fn AreaChart(props: AreaChartProps) -> Element {
             show_x_axis: props.show_x_axis,
             show_y_axis: props.show_y_axis,
             y_tick_count: props.y_tick_count.unwrap_or(5),
+            exact_y_ticks: true,
             class,
             attributes: with_default_slot(props.attributes, "chart-area"),
             AreaChartBody {
@@ -283,9 +306,13 @@ pub fn AreaChart(props: AreaChartProps) -> Element {
                 show_x_axis: props.show_x_axis,
                 show_y_axis: props.show_y_axis,
                 min_tick_gap: props.min_tick_gap,
+                edge_clamp: props.edge_clamp,
+                x_tick_preserve_end: props.x_tick_preserve_end,
                 show_cursor: props.show_cursor,
                 y_tick_format: props.y_tick_format,
                 y_tick_count: props.y_tick_count,
+                x_tick_margin: props.x_tick_margin,
+                y_tick_margin: props.y_tick_margin,
                 x_category_format: props.x_category_format,
                 below_marks: props.below_marks,
                 above_marks: props.above_marks,

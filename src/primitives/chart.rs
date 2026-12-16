@@ -42,6 +42,10 @@ pub struct ChartProps {
     /// dynamically from formatted Y-axis labels.
     #[props(default)]
     pub padding: Option<Padding>,
+    /// Optional minimum per-side padding floor applied via component-wise `max`
+    /// whenever `padding` is `None`. Persisted across live resize events.
+    #[props(default)]
+    pub min_padding: Option<Padding>,
     /// Cartesian axis orientation (`Vertical` or `Horizontal`).
     #[props(default)]
     pub orientation: BarOrientation,
@@ -52,6 +56,10 @@ pub struct ChartProps {
     /// Series stacking mode (`None`, `Stacked`, `Expand`, `Diverging`).
     #[props(default)]
     pub stack_mode: StackMode,
+    /// Category band padding `(padding_inner, padding_outer)` synchronized into
+    /// [`ChartContext::band_padding`] (default `(0.20, 0.10)`).
+    #[props(default = (0.20, 0.10))]
+    pub band_padding: (f64, f64),
     /// Reserves bottom X-axis margin when `padding` is `None`.
     #[props(default = true)]
     pub show_x_axis: bool,
@@ -61,6 +69,11 @@ pub struct ChartProps {
     /// Target number of nice numeric ticks on the value axis.
     #[props(default = 5)]
     pub y_tick_count: usize,
+    /// When `true`, computes an exact-length nice tick sequence of `y_tick_count`
+    /// via [`chartcore::compute_exact_nice_ticks`] instead of `d3-scale`'s
+    /// approximate tick count.
+    #[props(default)]
+    pub exact_y_ticks: bool,
     /// Whether the nice value domain is forced to include `0.0`.
     #[props(default = true)]
     pub include_zero: bool,
@@ -102,6 +115,7 @@ pub fn Chart(props: ChartProps) -> Element {
         props.stack_mode,
         props.y_tick_count,
         props.include_zero,
+        props.exact_y_ticks,
     );
     let init_labels: Vec<String> = init_ds.rows.iter().map(|r| r.label.clone()).collect();
     let init_layout = compute_cartesian_layout(
@@ -112,6 +126,7 @@ pub fn Chart(props: ChartProps) -> Element {
         props.show_x_axis,
         props.show_y_axis,
         props.padding,
+        props.min_padding,
     );
     let init_padding = init_layout.padding;
 
@@ -123,12 +138,20 @@ pub fn Chart(props: ChartProps) -> Element {
     let local_canvas_size = use_signal(|| init_dim);
     let local_measured = use_signal(|| false);
     let local_host_mounted = use_signal(|| false);
-    let local_layout_opts = use_hook(|| CopyValue::new((props.padding, props.show_x_axis, props.show_y_axis)));
+    let local_layout_opts = use_hook(|| {
+        CopyValue::new((
+            props.padding,
+            props.min_padding,
+            props.show_x_axis,
+            props.show_y_axis,
+        ))
+    });
     let local_padding = use_signal(|| init_padding);
     let local_layout = use_signal(|| init_layout);
     let local_orientation = use_signal(|| props.orientation);
     let local_reversed = use_signal(|| props.reversed);
     let local_stack_mode = use_signal(|| props.stack_mode);
+    let local_band_padding = use_signal(|| props.band_padding);
     let local_value_domain = use_signal(|| init_domain);
     let local_value_ticks = use_signal(|| init_ticks);
     let local_interaction = use_signal(ChartInteractionState::new);
@@ -153,6 +176,7 @@ pub fn Chart(props: ChartProps) -> Element {
         orientation: local_orientation,
         reversed: local_reversed,
         stack_mode: local_stack_mode,
+        band_padding: local_band_padding,
         value_domain: local_value_domain,
         value_ticks: local_value_ticks,
         interaction: local_interaction,
@@ -168,7 +192,12 @@ pub fn Chart(props: ChartProps) -> Element {
     let adopted_outer = outer_ctx.is_some();
     let mut ctx = use_context_provider(|| outer_ctx.unwrap_or(local_ctx));
 
-    let desired_layout_opts = (props.padding, props.show_x_axis, props.show_y_axis);
+    let desired_layout_opts = (
+        props.padding,
+        props.min_padding,
+        props.show_x_axis,
+        props.show_y_axis,
+    );
     if ctx
         .layout_opts
         .try_peek()
@@ -181,14 +210,21 @@ pub fn Chart(props: ChartProps) -> Element {
     let prop_id = props.id.clone();
     let prop_config = props.config.clone();
     let prop_dataset = props.dataset.clone();
-    let prop_padding = props.padding;
-    let prop_orientation = props.orientation;
-    let prop_reversed = props.reversed;
-    let prop_stack_mode = props.stack_mode;
-    let prop_show_x_axis = props.show_x_axis;
-    let prop_show_y_axis = props.show_y_axis;
-    let prop_y_tick_count = props.y_tick_count;
-    let prop_include_zero = props.include_zero;
+    let prop_layout_cfg = (
+        props.padding,
+        props.min_padding,
+        props.orientation,
+        props.reversed,
+        props.stack_mode,
+        props.band_padding,
+    );
+    let prop_axis_cfg = (
+        props.show_x_axis,
+        props.show_y_axis,
+        props.y_tick_count,
+        props.exact_y_ticks,
+        props.include_zero,
+    );
 
     use_effect(use_reactive!(
         |(
@@ -196,15 +232,24 @@ pub fn Chart(props: ChartProps) -> Element {
             prop_config,
             prop_dataset,
             init_dim,
-            prop_padding,
-            prop_orientation,
-            prop_reversed,
-            prop_stack_mode,
-            prop_show_x_axis,
-            prop_show_y_axis,
-            prop_y_tick_count,
-            prop_include_zero
+            prop_layout_cfg,
+            prop_axis_cfg
         )| {
+            let (
+                prop_padding,
+                prop_min_padding,
+                prop_orientation,
+                prop_reversed,
+                prop_stack_mode,
+                prop_band_padding,
+            ) = prop_layout_cfg;
+            let (
+                prop_show_x_axis,
+                prop_show_y_axis,
+                prop_y_tick_count,
+                prop_exact_y_ticks,
+                prop_include_zero,
+            ) = prop_axis_cfg;
             if let Some(ref next_id) = prop_id
                 && *ctx.id.peek() != *next_id
             {
@@ -235,7 +280,15 @@ pub fn Chart(props: ChartProps) -> Element {
             if *ctx.stack_mode.peek() != prop_stack_mode {
                 ctx.stack_mode.set(prop_stack_mode);
             }
-            let next_layout_opts = (prop_padding, prop_show_x_axis, prop_show_y_axis);
+            if *ctx.band_padding.peek() != prop_band_padding {
+                ctx.band_padding.set(prop_band_padding);
+            }
+            let next_layout_opts = (
+                prop_padding,
+                prop_min_padding,
+                prop_show_x_axis,
+                prop_show_y_axis,
+            );
             if ctx
                 .layout_opts
                 .try_peek()
@@ -256,6 +309,7 @@ pub fn Chart(props: ChartProps) -> Element {
                 prop_stack_mode,
                 prop_y_tick_count,
                 prop_include_zero,
+                prop_exact_y_ticks,
             );
             let labels: Vec<String> = active_ds.rows.iter().map(|r| r.label.clone()).collect();
             let next_layout = compute_cartesian_layout(
@@ -266,6 +320,7 @@ pub fn Chart(props: ChartProps) -> Element {
                 prop_show_x_axis,
                 prop_show_y_axis,
                 prop_padding,
+                prop_min_padding,
             );
             let next_padding = next_layout.padding;
 
